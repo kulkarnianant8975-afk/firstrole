@@ -1,0 +1,2127 @@
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowUpRight,
+  ArrowRight,
+  Search,
+  Plus,
+  LayoutGrid,
+  Bookmark,
+  Users,
+  Building2,
+  Radio,
+  Plug,
+  ShieldCheck,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  MapPin,
+  Briefcase,
+  Clock,
+  SlidersHorizontal,
+  Play,
+  Sparkles,
+  ExternalLink,
+  X,
+  Menu,
+  HelpCircle,
+  Download,
+  Loader2,
+  Code2,
+  Braces,
+  ChartNoAxesCombined,
+  FlaskConical,
+  Link2,
+  Mail,
+  Copy,
+  CheckCircle2,
+  AlertCircle,
+  FileSearch,
+  RotateCw,
+  Lock,
+  Inbox,
+  ChevronLeft,
+} from "lucide-react";
+import { tracks, blank, matchesJobSearch } from "./data";
+import "@fontsource-variable/dm-sans";
+import "@fontsource-variable/manrope";
+import "./styles.css";
+const icons = {
+  "Java Developer": Code2,
+  "Python Developer": Braces,
+  "Data Science": FlaskConical,
+  "Data Analyst": ChartNoAxesCombined,
+};
+const nav = [
+  ["discover", "Discover jobs", LayoutGrid],
+  ["saved", "Saved jobs", Bookmark],
+  ["referrals", "Referral network", Users],
+  ["companies", "Company contacts", Building2],
+  ["runs", "Agent activity", Radio],
+];
+const defaultPreferences = {
+  track: null,
+  location: "",
+  remote: false,
+};
+const signInUrl = "/signin-with-chatgpt?return_to=%2F";
+const signOutUrl = "/signout-with-chatgpt?return_to=%2F";
+const date = (t) =>
+  new Date(t).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const ago = (t) => {
+  const m = Math.floor((Date.now() - t) / 60000);
+  return m < 1
+    ? "Just checked"
+    : m < 60
+      ? `${m}m ago`
+      : `${Math.floor(m / 60)}h ago`;
+};
+function safeLink(value) {
+  try {
+    const u = new URL(value);
+    return u.protocol === "https:" ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+async function api(path, body) {
+  const r = await fetch(`/api${path}`, {
+    ...(body !== undefined
+      ? {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  });
+  const data = await r.json();
+  if (!r.ok) {
+    const error = new Error(data.error || "The request could not finish.");
+    error.status = r.status;
+    throw error;
+  }
+  return data;
+}
+function matchesPreferences(job, preferences) {
+  if (preferences.track && job.track !== preferences.track) return false;
+  const location = job.location?.toLowerCase() ?? "";
+  if (/\bremote\b/i.test(location + " " + (job.mode ?? ""))) {
+    return preferences.remote && job.indiaEligible === true;
+  }
+  return (
+    !preferences.location ||
+    location.includes(preferences.location.toLowerCase())
+  );
+}
+function App() {
+  const [page, setPage] = useState("discover"),
+    [live, setLive] = useState(blank),
+    [loadError, setLoadError] = useState(""),
+    [stateStatus, setStateStatus] = useState("loading"),
+    [matchPreferences, setMatchPreferences] = useState(true),
+    [preferenceDraft, setPreferenceDraft] = useState(defaultPreferences),
+    [savingPreferences, setSavingPreferences] = useState(false),
+    [search, setSearch] = useState(""),
+    [track, setTrack] = useState("All roles"),
+    [location, setLocation] = useState("All locations"),
+    [sort, setSort] = useState("Newest checks"),
+    [selected, setSelected] = useState(null),
+    [modal, setModal] = useState(null),
+    [toast, setToast] = useState(""),
+    [busy, setBusy] = useState(false),
+    [mobile, setMobile] = useState(false),
+    [reviewed, setReviewed] = useState(false),
+    [filterOpen, setFilterOpen] = useState(false);
+  const runLock = useRef(false),
+    mounted = useRef(true),
+    toastTimer = useRef();
+  const tell = (message) => {
+    setToast(message);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 6500);
+  };
+  async function refresh() {
+    try {
+      const state = await api("/state");
+      if (mounted.current) {
+        setLive(state);
+        setLoadError("");
+        setStateStatus("ready");
+      }
+      return state;
+    } catch (e) {
+      if (mounted.current) {
+        setLoadError(e.message);
+        if (e.status === 401) {
+          setLive(blank);
+          setSelected(null);
+          setModal(null);
+          setStateStatus("signed-out");
+        } else {
+          setStateStatus((current) =>
+            current === "ready" ? current : "error",
+          );
+        }
+      }
+    }
+  }
+  useEffect(() => {
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
+  useEffect(() => {
+    return () => {
+      mounted.current = false;
+      clearTimeout(toastTimer.current);
+    };
+  }, []);
+  const isStaff = live.user?.role === "staff";
+  const isStudent = live.user?.role === "student";
+  const preferences = live.profile ?? live.preferences ?? defaultPreferences;
+  const navItems = isStaff
+    ? nav
+    : nav
+        .filter(([id]) => ["discover", "saved", "companies"].includes(id))
+        .map(([id, label, Icon]) => [
+          id,
+          id === "companies" ? "Companies to follow" : label,
+          Icon,
+        ]);
+  useEffect(() => {
+    if (isStaff) return;
+    if (!["discover", "saved", "companies"].includes(page)) setPage("discover");
+    if (["setup", "happenstance"].includes(modal)) setModal(null);
+    if (selected && !live.jobs.some((job) => job.id === selected.id))
+      setSelected(null);
+  }, [isStaff, page, modal, selected, live.jobs]);
+  const data = live;
+  const activeRun = live.runs.find((r) => r.status === "running" && !r.id.startsWith("daily:"));
+  useEffect(() => {
+    if (!isStaff || !activeRun) return;
+    let stopped = false;
+    const id = setInterval(async () => {
+      if (runLock.current || stopped) return;
+      runLock.current = true;
+      try {
+        await api(`/runs/${activeRun.id}/advance`, {});
+        await refresh();
+      } catch (e) {
+        tell(e.message);
+      } finally {
+        runLock.current = false;
+      }
+    }, 2000);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, [isStaff, activeRun?.id]);
+  useEffect(() => {
+    if (!selected && !modal) return;
+    const prior = document.activeElement;
+    const close = (e) => {
+      if (e.key === "Escape") {
+        setSelected(null);
+        setModal(null);
+      }
+      if (e.key === "Tab") {
+        const box = document.querySelector('[role="dialog"]');
+        const items = box?.querySelectorAll(
+          'button:not([disabled]),a[href],input,select,textarea,[tabindex="0"]',
+        );
+        if (!items?.length) return;
+        const first = items[0],
+          last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", close);
+    document.querySelector('[role="dialog"] button')?.focus();
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.body.style.overflow = "";
+      prior?.focus();
+    };
+  }, [!!selected, !!modal]);
+  function navigate(next) {
+    setPage(next);
+    setMobile(false);
+    setSearch("");
+    setTrack("All roles");
+  }
+  async function startSearch() {
+    if (!isStaff || busy || activeRun) return;
+    setBusy(true);
+    try {
+      await api("/runs", {});
+      await refresh();
+      tell("Search started. Source checks will appear in Agent activity.");
+    } catch (e) {
+      tell(e.message);
+      if (!live.canSearch) setModal("setup");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function savePreferences(event) {
+    event.preventDefault();
+    if (!isStudent || savingPreferences) return;
+    setSavingPreferences(true);
+    try {
+      await api("/profile", {
+        ...preferenceDraft,
+        location: preferenceDraft.location.trim(),
+      });
+      await refresh();
+      setMatchPreferences(true);
+      setTrack("All roles");
+      setLocation("All locations");
+      setSearch("");
+      setModal(null);
+      tell("Job preferences saved.");
+    } catch (e) {
+      tell(e.message);
+    } finally {
+      setSavingPreferences(false);
+    }
+  }
+  async function save(job) {
+    const saved = data.saved.includes(job.id);
+    try {
+      await api("/saved", {
+        jobId: job.id,
+        saved: !saved,
+      });
+      await refresh();
+      tell(saved ? "Removed from saved jobs." : "Job saved.");
+    } catch (e) {
+      tell(e.message);
+    }
+  }
+  async function recheck(job, approve = false) {
+    if (!isStaff) return;
+    setBusy(true);
+    try {
+      const updated = await api(
+        `/jobs/${encodeURIComponent(job.id)}/${approve ? "approve" : "recheck"}`,
+        {
+          reviewed,
+        },
+      );
+      setSelected(updated);
+      setReviewed(false);
+      await refresh();
+      tell(updated.reason);
+    } catch (e) {
+      await refresh();
+      setSelected(null);
+      tell(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function referrals(job, contact) {
+    if (!isStaff) return;
+    setBusy(true);
+    try {
+      await api("/referrals", contact ? { contactId: contact.id } : { jobId: job.id });
+      await refresh();
+      setSelected(null);
+      navigate("referrals");
+      tell("Referral research started. No messages or requests will be sent.");
+    } catch (e) {
+      tell(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function refreshReferral(id) {
+    setBusy(true);
+    try {
+      await api(`/referrals/${id}`);
+      await refresh();
+      tell("Provider status updated.");
+    } catch (e) {
+      tell(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function csv() {
+    const rows = [
+      [
+        "Company",
+        "Role",
+        "Track",
+        "Location",
+        "Official URL",
+        "Verified at",
+        "Data type",
+      ],
+      ...filtered.map((j) => [
+        j.company,
+        j.title,
+        j.track,
+        j.location,
+        j.officialUrl || "",
+        date(j.checkedAt),
+        "Verified",
+      ]),
+    ];
+    const content = rows
+      .map((row) =>
+        row
+          .map(
+            (v) =>
+              '"' +
+              String(v)
+                .replace(/^[=+@-]/, "'")
+                .replaceAll('"', '""') +
+              '"',
+          )
+          .join(","),
+      )
+      .join("\n");
+    const a = document.createElement("a");
+    const u = URL.createObjectURL(
+      new Blob([content], {
+        type: "text/csv;charset=utf-8",
+      }),
+    );
+    a.href = u;
+    a.download = "firstrole-verified-jobs.csv";
+    a.click();
+    URL.revokeObjectURL(u);
+    tell("Shortlist exported.");
+  }
+  const base =
+    page === "saved"
+      ? data.jobs.filter((j) => data.saved.includes(j.id))
+      : data.jobs;
+  function openPreferences() {
+    setPreferenceDraft({
+      ...preferences,
+    });
+    setModal("preferences");
+  }
+  const hasPreferences = Boolean(
+    preferences.track || preferences.location || preferences.remote,
+  );
+  const usePreferences =
+    isStudent && page === "discover" && matchPreferences && hasPreferences;
+  const trackHasOpenings =
+    track === "All roles" ? data.jobs.length > 0 : data.jobs.some((job) => job.track === track);
+  const filtered = useMemo(
+    () =>
+      base
+        .filter(
+          (j) =>
+            (!usePreferences || matchesPreferences(j, preferences)) &&
+            (track === "All roles" || j.track === track) &&
+            (location === "All locations" || j.location.includes(location)) &&
+            matchesJobSearch(j, search),
+        )
+        .sort((a, b) =>
+          sort === "Company A–Z"
+            ? a.company.localeCompare(b.company)
+            : b.checkedAt - a.checkedAt,
+        ),
+    [base, track, location, search, sort, usePreferences, preferences],
+  );
+  const heading =
+    isStudent && page === "discover"
+      ? [
+          "Verified fresher jobs",
+          "Explore active openings for freshers in India.",
+        ]
+      : {
+          discover: [
+            "Your next chapter starts here.",
+            "Real opportunities for first-time professionals.",
+          ],
+          saved: [
+            "A shortlist with a future.",
+            "Keep the roles you want to take the next step on.",
+          ],
+          referrals: [
+            "Good connections open doors.",
+            "Find relevant people and supported introduction paths.",
+          ],
+          companies: [
+            "Build a relationship before the role.",
+            "Official career pages and public recruiting contacts for the future.",
+          ],
+          runs: [
+            "A clear view of every search.",
+            "Follow discovery, evidence checks and source coverage.",
+          ],
+          review: [
+            "Trust starts with a second look.",
+            "Uncertain and experienced roles stay out of the student feed.",
+          ],
+          connections: [
+            "Give your agent the right access.",
+            "Connect discovery, official sources and your professional network.",
+          ],
+        }[page];
+  const connections = live.connections.length
+    ? live.connections
+    : [
+        {
+          id: "web",
+          name: "Web discovery",
+          state: "Not connected",
+          detail: "LinkedIn, Naukri and other public search-index leads",
+        },
+        {
+          id: "ats",
+          name: "Company careers",
+          state: "Needs company setup",
+          detail: "Approved employer boards · Greenhouse & Lever",
+        },
+        {
+          id: "happenstance",
+          name: "Happenstance",
+          state: "Not connected",
+          detail: "Professional contacts and introduction paths",
+        },
+      ];
+  const run = activeRun;
+  const visibleSelection =
+    selected && (isStaff || live.jobs.some((job) => job.id === selected.id));
+  if (stateStatus !== "ready") {
+    return (
+      <main className="access-screen">
+        <section className="access-card">
+          <span className="brand-mark">
+            <ArrowUpRight size={23} />
+          </span>
+          <h1>FirstRole</h1>
+          {stateStatus === "signed-out" ? (
+            <>
+              <p>
+                Sign in to browse verified fresher jobs and save your
+                preferences.
+              </p>
+              <a className="button primary" href={signInUrl} target="_top">
+                Sign in with ChatGPT <ArrowUpRight size={15} />
+              </a>
+            </>
+          ) : stateStatus === "error" ? (
+            <>
+              <p role="alert">{loadError}</p>
+              <button className="button secondary" onClick={refresh}>
+                Retry
+              </button>
+            </>
+          ) : (
+            <p role="status">Loading FirstRole…</p>
+          )}
+        </section>
+      </main>
+    );
+  }
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${mobile ? "is-open" : ""}`}>
+        <a
+          className="brand"
+          href="#"
+          onClick={(e) => {
+            e.preventDefault();
+            navigate("discover");
+          }}
+        >
+          <span className="brand-mark">
+            <ArrowUpRight size={23} />
+          </span>
+          firstrole<span className="brand-dot">.</span>
+        </a>
+        <div className="workspace">
+          <div className="workspace-avatar">P</div>
+          <div>
+            <b>Devansh Computer Education</b>
+            <span>Placement workspace</span>
+          </div>
+          <span className="workspace-dot" />
+        </div>
+        <p className="nav-label">WORKSPACE</p>
+        <nav aria-label="Main navigation">
+          {navItems.map(([id, label, Icon]) => (
+            <button
+              key={id}
+              className={`nav-item ${page === id ? "active" : ""}`}
+              onClick={() => navigate(id)}
+            >
+              <Icon size={19} />
+              <span>{label}</span>
+              {id === "saved" && data.saved.length > 0 && (
+                <small>{data.saved.length}</small>
+              )}
+              {id === "runs" && run?.status === "running" && (
+                <i className="pulse" />
+              )}
+            </button>
+          ))}
+        </nav>
+        {isStaff && (
+          <>
+            <div className="nav-divider" />
+            <p className="nav-label">MANAGE</p>
+            <button
+              className={`nav-item ${page === "review" ? "active" : ""}`}
+              onClick={() => navigate("review")}
+            >
+              <ShieldCheck size={19} />
+              <span>Verification review</span>
+              {data.review.length > 0 && <small>{data.review.length}</small>}
+            </button>
+            <button
+              className={`nav-item ${page === "connections" ? "active" : ""}`}
+              onClick={() => navigate("connections")}
+            >
+              <Plug size={19} />
+              <span>Connections</span>
+            </button>
+          </>
+        )}
+        <div className="sidebar-bottom">
+          <div className="sidebar-note">
+            <ShieldCheck size={22} />
+            <b>A fresh start. No exceptions.</b>
+            <p>Only verified, zero-experience roles reach your shortlist.</p>
+            <button onClick={() => setModal("policy")}>
+              Our verification promise <ArrowUpRight size={14} />
+            </button>
+          </div>
+          <button className="help" onClick={() => setModal("help")}>
+            <HelpCircle size={18} /> How FirstRole works{" "}
+            <ArrowUpRight size={15} />
+          </button>
+          <div className="profile">
+            <div className="profile-avatar">PI</div>
+            <div>
+              <b>{isStaff ? "Institute administrator" : "Student"}</b>
+              <span>{isStaff ? "Staff workspace" : "Student dashboard"}</span>
+            </div>
+            <Lock size={14} />
+          </div>
+        </div>
+      </aside>
+      {mobile && (
+        <button
+          aria-label="Close navigation"
+          className="mobile-scrim"
+          onClick={() => setMobile(false)}
+        />
+      )}
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <button
+              className="icon-button mobile-menu"
+              aria-label="Open navigation"
+              onClick={() => setMobile(true)}
+            >
+              <Menu size={20} />
+            </button>
+            <span>Workspace</span>
+            <ChevronRight size={14} />
+            <b>
+              {navItems.find((n) => n[0] === page)?.[1] ||
+                {
+                  review: "Verification review",
+                  connections: "Connections",
+                }[page]}
+            </b>
+          </div>
+          <div className="topbar-right">
+            <a className="text-button" href={signOutUrl} target="_top">
+              Sign out
+            </a>
+            <div className="top-avatar">PI</div>
+          </div>
+        </header>
+        {isStaff && (
+          <div className="mode-banner live">
+            <span>
+              {
+                <>
+                  <span className="live-dot" />
+                  <b>Official sources</b>
+                  <span className="banner-detail">
+                    {live.canSearch
+                      ? "Approved sources are configured."
+                      : "Add approved sources to begin collecting jobs."}
+                  </span>
+                </>
+              }
+            </span>
+            {
+              <button onClick={() => navigate("connections")}>
+                Manage connections <ArrowRight size={14} />
+              </button>
+            }
+          </div>
+        )}
+        <main>
+          {live.pipeline?.lastCheckedAt && (
+            <p className="muted" role="status" style={{marginBottom: 16}}>
+              Agent last updated {date(live.pipeline.lastCheckedAt)}
+              {live.pipeline.status === "partial" ? " · Some source checks need attention" : ""}
+            </p>
+          )}
+          <div className="page-heading">
+            <div>
+              <div className="eyebrow">
+                {page === "discover"
+                  ? "A BETTER FIRST STEP"
+                  : "FIRSTROLE WORKSPACE"}
+              </div>
+              <h1>{heading[0]}</h1>
+              <p>{heading[1]}</p>
+            </div>
+            {isStudent && page === "discover" && (
+              <button className="button secondary" onClick={openPreferences}>
+                <SlidersHorizontal size={17} /> Job preferences
+              </button>
+            )}
+            {isStaff && ["discover", "runs"].includes(page) && (
+              <button
+                className="button primary"
+                onClick={startSearch}
+                disabled={busy || run?.status === "running"}
+              >
+                {busy || run?.status === "running" ? (
+                  <Loader2 size={17} className="spin" />
+                ) : (
+                  <Sparkles size={17} />
+                )}{" "}
+                {run?.status === "running" ? "Scanning…" : "Scan configured sources"}
+              </button>
+            )}
+          </div>
+          {loadError && (
+            <div className="error-banner">
+              <AlertCircle size={18} />
+              <span>{loadError}</span>
+              <button onClick={refresh}>Retry</button>
+            </div>
+          )}
+          {(page === "discover" || page === "saved") && (
+            <>
+              {isStaff && page === "discover" && (
+                <div className="stats-grid">
+                  <Stat
+                    label="Verified fresher roles"
+                    value={data.jobs.length}
+                    icon={ShieldCheck}
+                    note="Official source + fresher check"
+                    color="green"
+                  />
+                  <Stat
+                    label="Career tracks"
+                    value="04"
+                    icon={Briefcase}
+                    note="Built for your IT students"
+                  />
+                  <Stat
+                    label="Saved for later"
+                    value={data.saved.length}
+                    icon={Bookmark}
+                    note="Your next steps, in one place"
+                  />
+                  <Stat
+                    label="Held for review"
+                    value={data.review.length}
+                    icon={FileSearch}
+                    note="Kept out of the student feed"
+                    color="amber"
+                    onClick={() => navigate("review")}
+                  />
+                </div>
+              )}
+              <div
+                className={`content-grid${isStaff ? "" : " student-content-grid"}`}
+              >
+                <section className="jobs-section">
+                  <div className="section-heading">
+                    <h2>
+                      {page === "saved"
+                        ? "Your saved opportunities"
+                        : "Explore opportunities"}{" "}
+                      <span>{base.length}</span>
+                    </h2>
+                    <button
+                      className="text-button"
+                      onClick={csv}
+                      disabled={!filtered.length}
+                    >
+                      <Download size={15} />
+                      Export
+                    </button>
+                  </div>
+                  {isStudent && page === "discover" && hasPreferences && (
+                    <label className="preference-toggle">
+                      <input
+                        type="checkbox"
+                        checked={matchPreferences}
+                        onChange={(event) =>
+                          setMatchPreferences(event.target.checked)
+                        }
+                      />
+                      Match my job preferences
+                    </label>
+                  )}
+                  <div className="search-row">
+                    <label className="search-input">
+                      <Search size={18} />
+                      <input
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search verified jobs by role, company or skill…"
+                        aria-label="Search verified jobs"
+                      />
+                      {search && (
+                        <button
+                          className="icon-button"
+                          aria-label="Clear search"
+                          onClick={() => setSearch("")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </label>
+                    <button
+                      className={`filter-button ${filterOpen ? "selected" : ""}`}
+                      onClick={() => setFilterOpen(!filterOpen)}
+                      aria-expanded={filterOpen}
+                    >
+                      <SlidersHorizontal size={17} />
+                      <span>Filters</span>
+                      {location !== "All locations" && <i />}
+                    </button>
+                  </div>
+                  <div className="role-tabs" aria-label="Filter by role">
+                    {["All roles", ...tracks].map((t) => (
+                      <button
+                        key={t}
+                        className={track === t ? "active" : ""}
+                        aria-pressed={track === t}
+                        onClick={() => {
+                          setTrack(t);
+                          if (t === "All roles") setMatchPreferences(false);
+                        }}
+                      >
+                        {t === "Java Developer"
+                          ? "Java"
+                          : t === "Python Developer"
+                            ? "Python"
+                            : t}
+                      </button>
+                    ))}
+                  </div>
+                  {filterOpen && (
+                    <div className="filter-panel">
+                      <label>
+                        Location
+                        <select
+                          value={location}
+                          onChange={(e) => setLocation(e.target.value)}
+                        >
+                          {[
+                            "All locations",
+                            "Pune",
+                            "Mumbai",
+                            "Bengaluru",
+                            "Hyderabad",
+                            "Remote",
+                            "India",
+                            ...base.map((job) => job.location).filter(Boolean),
+                          ]
+                            .filter(
+                              (value, index, values) =>
+                                values.indexOf(value) === index,
+                            )
+                            .map((l) => (
+                              <option key={l}>{l}</option>
+                            ))}
+                        </select>
+                      </label>
+                      <label>
+                        Sort by
+                        <select
+                          value={sort}
+                          onChange={(e) => setSort(e.target.value)}
+                        >
+                          <option>Newest checks</option>
+                          <option>Company A–Z</option>
+                        </select>
+                      </label>
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          setTrack("All roles");
+                          setLocation("All locations");
+                          setSearch("");
+                        }}
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  )}
+                  <div className="result-info">
+                    <span>
+                      {filtered.length}{" "}
+                      {filtered.length === 1 ? "opportunity" : "opportunities"}
+                      {""}
+                    </span>
+                    <span>
+                      <ShieldCheck size={13} /> Strictly fresher
+                    </span>
+                  </div>
+                  {filtered.length ? (
+                    <div className="job-grid">
+                      {filtered.map((job) => (
+                        <JobCard
+                          key={job.id}
+                          job={job}
+                          saved={data.saved.includes(job.id)}
+                          onSave={() => save(job)}
+                          onOpen={() => {
+                            setSelected(job);
+                            setReviewed(false);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty
+                      icon={page === "saved" ? Bookmark : Search}
+                      title={
+                        page === "saved"
+                          ? "Make room for your next step."
+                          : data.jobs.length === 0
+                            ? "No verified openings yet."
+                            : !trackHasOpenings
+                            ? `No verified ${track} openings yet.`
+                            : search ||
+                              track !== "All roles" ||
+                              location !== "All locations"
+                            ? "No roles match these filters."
+                            : usePreferences &&
+                                hasPreferences &&
+                                data.jobs.length
+                              ? "No verified openings match your preferences."
+                              : "No verified openings found."
+                      }
+                      text={
+                        page === "saved"
+                          ? "Save an opportunity from Discover jobs. Expired or unverified saved jobs stay hidden."
+                          : data.jobs.length === 0
+                            ? "The agent has yet to confirm an active fresher vacancy on an official employer site."
+                            : !trackHasOpenings
+                            ? "This track will show openings as soon as they pass verification."
+                            : search ||
+                              track !== "All roles" ||
+                              location !== "All locations"
+                            ? "Try another track or clear your filters."
+                            : isStaff
+                              ? "Connect approved sources, run discovery and review the official evidence."
+                              : "Check back for new openings after employers publish them and FirstRole checks eligibility."
+                      }
+                      action={
+                        page === "saved"
+                          ? "Explore jobs"
+                          : data.jobs.length > 0 && (search ||
+                              track !== "All roles" ||
+                              location !== "All locations")
+                            ? "Clear filters"
+                            : usePreferences &&
+                                hasPreferences &&
+                                data.jobs.length
+                              ? "Browse all verified jobs"
+                              : isStaff
+                                ? "Set up connections"
+                                : undefined
+                      }
+                      onAction={() =>
+                        page === "saved"
+                          ? navigate("discover")
+                          : search ||
+                              track !== "All roles" ||
+                              location !== "All locations"
+                            ? (setSearch(""),
+                              setTrack("All roles"),
+                              setLocation("All locations"),
+                              setMatchPreferences(false))
+                            : usePreferences
+                              ? setMatchPreferences(false)
+                              : navigate("connections")
+                      }
+                    />
+                  )}
+                  <div className="feed-note">
+                    <CheckCheck size={15} /> Every published role needs official
+                    evidence checked within 24 hours.
+                  </div>
+                </section>
+                {isStaff && (
+                  <aside className="right-rail">
+                    <section className="agent-card">
+                      <div className="agent-heading">
+                        <span className="agent-icon">
+                          <Sparkles size={18} />
+                        </span>
+                        <h3>Your search agent</h3>
+                        <span className="agent-status">
+                          {run?.status === "running" ? "Working" : "Ready"}
+                        </span>
+                      </div>
+                      <p>
+                        A little less searching.
+                        <br />
+                        <b>A lot more certainty.</b>
+                      </p>
+                      <div className="pipeline">
+                        {[
+                          [
+                            "Discover",
+                            "Find opportunities across sources",
+                            Search,
+                          ],
+                          [
+                            "Verify",
+                            "Read the official careers listing",
+                            Link2,
+                          ],
+                          [
+                            "Check",
+                            "Confirm zero experience required",
+                            ShieldCheck,
+                          ],
+                          ["Connect", "Explore a relevant referral", Users],
+                        ].map(([title, desc, Icon], i) => (
+                          <div
+                            className={`pipeline-step ${run?.step > i ? "done" : ""}`}
+                            key={title}
+                          >
+                            <div>
+                              {run?.step > i ? (
+                                <Check size={15} />
+                              ) : (
+                                <Icon size={15} />
+                              )}
+                            </div>
+                            <section>
+                              <b>{title}</b>
+                              <span>{desc}</span>
+                            </section>
+                            {i < 3 && <i />}
+                          </div>
+                        ))}
+                      </div>
+                      <button onClick={() => navigate("runs")}>
+                        View agent activity <ArrowRight size={15} />
+                      </button>
+                    </section>
+                    <section className="rule-card">
+                      <div>
+                        <ShieldCheck size={18} />
+                        <h3>Fresher means fresher.</h3>
+                      </div>
+                      <p>
+                        “Entry level” is a starting point, never proof. We check
+                        what the company actually asks for.
+                      </p>
+                      <ul>
+                        <li>
+                          <Check size={14} /> No required work experience
+                        </li>
+                        <li>
+                          <Check size={14} /> Verified official vacancy
+                        </li>
+                        <li>
+                          <Check size={14} /> Mixed ranges held for review
+                        </li>
+                      </ul>
+                      <button onClick={() => setModal("policy")}>
+                        See verification rules <ArrowUpRight size={14} />
+                      </button>
+                    </section>
+                    <section className="network-card">
+                      <div className="orbit-art">
+                        <span>PI</span>
+                        <i className="orbit-person one">
+                          <Users size={13} />
+                        </i>
+                        <i className="orbit-person two">
+                          <Building2 size={13} />
+                        </i>
+                        <i className="orbit-person three">
+                          <Link2 size={13} />
+                        </i>
+                      </div>
+                      <h3>
+                        Your network.
+                        <br />
+                        Their next opportunity.
+                      </h3>
+                      <p>
+                        Use Happenstance to uncover relevant people and real
+                        introduction paths.
+                      </p>
+                      <button
+                        className="button secondary"
+                        onClick={() => navigate("referrals")}
+                      >
+                        Explore connections <ArrowUpRight size={14} />
+                      </button>
+                      <small>Powered by Happenstance</small>
+                    </section>
+                  </aside>
+                )}
+              </div>
+            </>
+          )}
+          {isStaff && page === "review" && (
+            <>
+              <div className="notice">
+                <ShieldCheck size={19} />
+                <div>
+                  <b>Student visibility is protected.</b>
+                  <p>
+                    Review never overrides the fresher rules. A fresh official
+                    recheck and complete staff review are required before a role
+                    can be published.
+                  </p>
+                </div>
+              </div>
+              {data.review.length ? (
+                <div className="review-list">
+                  {data.review.map((j) => (
+                    <article key={j.id}>
+                      <div className="review-icon">
+                        <FileSearch size={22} />
+                      </div>
+                      <div>
+                        <div className="review-title">
+                          <h3>{j.title}</h3>
+                          <span
+                            className={`badge ${j.status === "rejected" ? "red" : "amber"}`}
+                          >
+                            {j.status === "rejected"
+                              ? "Excluded"
+                              : "Needs review"}
+                          </span>
+                        </div>
+                        <span className="muted">
+                          {j.company} · {j.track}
+                        </span>
+                        <p>{j.reason}</p>
+                      </div>
+                      <button
+                        className="button secondary"
+                        onClick={() => {
+                          setSelected(j);
+                          setReviewed(false);
+                        }}
+                      >
+                        View evidence <ArrowUpRight size={15} />
+                      </button>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  icon={ShieldCheck}
+                  title="The review queue is clear."
+                  text="When a search finds uncertain, mixed-experience or incomplete listings, they will appear here."
+                  action="Discover jobs"
+                  onAction={() => navigate("discover")}
+                />
+              )}
+            </>
+          )}
+          {isStaff && page === "connections" && (
+            <>
+              <div className="connection-grid">
+                {connections.map((c, i) => (
+                  <section className="connection-card" key={c.id}>
+                    <div className={`connection-icon c${i}`}>
+                      {i === 0 ? (
+                        <Search />
+                      ) : i === 1 ? (
+                        <Building2 />
+                      ) : (
+                        <Users />
+                      )}
+                    </div>
+                    <span
+                      className={`badge ${c.state === "Configured" ? "green" : "neutral"}`}
+                    >
+                      {c.state}
+                    </span>
+                    <h2>{c.name}</h2>
+                    <p>{c.detail}</p>
+                    <div className="connection-details">
+                      {i === 0
+                        ? "Search-index discovery produces leads. Official verification is always separate."
+                        : i === 1
+                          ? "The employer must link to its ATS board. Every published role is independently rechecked."
+                          : "An authorized account and a daily request budget are needed for network research."}
+                    </div>
+                    <button
+                      className="button secondary"
+                      onClick={() =>
+                        setModal(
+                          c.id === "happenstance" ? "happenstance" : "setup",
+                        )
+                      }
+                    >
+                      Setup instructions <ArrowUpRight size={15} />
+                    </button>
+                  </section>
+                ))}
+              </div>
+              <section className="settings-panel">
+                <div>
+                  <h2>Built around your students</h2>
+                  <p>
+                    These rules are applied to every search and publication.
+                  </p>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <b>Career tracks</b>
+                    <p>Focused on the courses you teach</p>
+                  </div>
+                  <div className="small-tags">
+                    {tracks.map((t) => (
+                      <span key={t}>{t}</span>
+                    ))}
+                  </div>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <b>Experience requirement</b>
+                    <p>Mixed 0–1 and 0–2 year ranges stay in review</p>
+                  </div>
+                  <span className="setting-lock">
+                    <Lock size={14} /> Strictly fresher · 0 years
+                  </span>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <b>Search geography</b>
+                    <p>Remote jobs must explicitly allow work from India</p>
+                  </div>
+                  <span>India-wide</span>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <b>Publication review</b>
+                    <p>A staff member must check the complete requirements</p>
+                  </div>
+                  <span className="setting-lock">
+                    <ShieldCheck size={14} /> Required
+                  </span>
+                </div>
+                <div className="setting-row">
+                  <div>
+                    <b>Search schedule</b>
+                    <p>Run and resume searches from this workspace</p>
+                  </div>
+                  <span>Manual · no recurring schedule</span>
+                </div>
+              </section>
+            </>
+          )}
+          {isStaff && page === "referrals" && (
+            <>
+              <div className="referral-hero">
+                <div className="referral-visual">
+                  <Users size={42} />
+                </div>
+                <div>
+                  <span className="eyebrow">POWERED BY HAPPENSTANCE</span>
+                  <h2>Start with someone relevant.</h2>
+                  <p>
+                    Find team members, early-career recruiters and alumni.
+                    Introduction paths appear only when your connected network
+                    supports them.
+                  </p>
+                </div>
+                <button
+                  className="button primary"
+                  onClick={() => setModal("happenstance")}
+                >
+                  Set up Happenstance <ArrowUpRight size={16} />
+                </button>
+              </div>
+              <div className="section-heading">
+                <h2>Company research</h2>
+                <span className="muted">
+                  Suggestions only · you choose whom to contact
+                </span>
+              </div>
+              {data.referrals.length ? (
+                <div className="referral-list">
+                  {data.referrals.map((r) => (
+                    <section className="settings-panel" key={r.id}>
+                      <div className="section-heading">
+                        <h3>{r.company}</h3>
+                        <span className="badge neutral">{r.status}</span>
+                      </div>
+                      {r.message && <p>{r.message}</p>}
+                      {r.status === "running" && (
+                        <button
+                          className="button secondary"
+                          disabled={busy}
+                          onClick={() => refreshReferral(r.id)}
+                        >
+                          <RotateCw size={15} /> Refresh research
+                        </button>
+                      )}
+                      {r.status === "completed" && <People data={r.people} />}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  icon={Users}
+                  title="Your next connection starts with a role."
+                  text="Open a verified job and choose Find a referral. Happenstance will research the company using the connected account."
+                  action="Explore verified jobs"
+                  onAction={() => navigate("discover")}
+                />
+              )}
+            </>
+          )}
+          {page === "companies" && (
+            <>
+              <div className="notice">
+                <Building2 size={20} />
+                <div>
+                  <b>A company lead is not a job opening.</b>
+                  <p>
+                    Use these sources for future opportunities. Email addresses
+                    appear only when the company publishes them for recruiting.
+                  </p>
+                </div>
+              </div>
+              {data.contacts.length ? (
+                <div className="company-grid">
+                  {data.contacts.map((c, i) => (
+                    <article className="company-card" key={c.id}>
+                      <div
+                        className={`company-logo ${["mint", "lavender", "peach"][i % 3]}`}
+                      >
+                        {c.company[0]}
+                      </div>
+                      <h3>{c.company}</h3>
+                      <span className="muted">{c.type}</span>
+                      <div className="contact-info">
+                        <Mail size={16} />
+                        {c.email ? (
+                          <a href={`mailto:${c.email}`}>{c.email}</a>
+                        ) : (
+                          <span>No public recruiting email found</span>
+                        )}
+                      </div>
+                      {safeLink(c.careerUrl) ? (
+                        <a
+                          className="button secondary"
+                          href={safeLink(c.careerUrl)}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Visit official careers <ArrowUpRight size={15} />
+                        </a>
+                      ) : (
+                        <div className="sample-label">
+                          Official career link unavailable
+                        </div>
+                      )}
+                      {c.checkedAt && (
+                        <small>Source checked {date(c.checkedAt)}</small>
+                      )}
+                      {isStaff && live.connections.some((item) => item.id === "happenstance" && item.state === "Configured") && (
+                        <button className="text-button" disabled={busy} onClick={() => referrals(null, c)}>
+                          Find recruiter connections
+                        </button>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  icon={Building2}
+                  title="No company contacts available yet."
+                  text={
+                    isStaff
+                      ? "An approved employer search saves the careers page and any published recruiting contact."
+                      : "Published recruiting contacts and verified career pages will appear here."
+                  }
+                  action={isStaff ? "Set up company sources" : undefined}
+                  onAction={() => navigate("connections")}
+                />
+              )}
+            </>
+          )}
+          {isStaff && page === "runs" && (
+            <>
+              <div className="notice">
+                <Radio size={19} />
+                <div>
+                  <b>Every source gets a visible outcome.</b>
+                  <p>
+                    Scheduled scans run in the background. Manual scans resume
+                    from their saved checkpoint. A blocked source is reported
+                    as incomplete coverage.
+                  </p>
+                </div>
+              </div>
+              {data.coverage?.length > 0 && (
+                <section className="run-panel">
+                  <h2>Discovery and verification by role</h2>
+                  {data.coverage.map((row) => (
+                    <div className="run-event" key={row.track}>
+                      <div>
+                        <b>{row.track}</b>
+                        <p>{row.leads} leads · {row.matched} checked against an official posting · {row.held} in review · {row.rejected} rejected</p>
+                      </div>
+                      <span>{row.verified} with current verification</span>
+                    </div>
+                  ))}
+                </section>
+              )}
+              {data.runs.length ? (
+                <div className="run-list">
+                  {data.runs.map((r) => (
+                    <section className="run-panel" key={r.id}>
+                      <div className="section-heading">
+                        <div>
+                          <h2>{"Fresher discovery search"}</h2>
+                          <small className="muted">
+                            {date(r.createdAt)} · {r.step} of {r.total} source
+                            steps
+                          </small>
+                        </div>
+                        <span
+                          className={`badge ${r.status === "completed" ? "green" : "amber"}`}
+                        >
+                          {r.status}
+                        </span>
+                      </div>
+                      <div className="progress-bar">
+                        <span
+                          style={{
+                            width: `${(r.step / r.total) * 100}%`,
+                          }}
+                        />
+                      </div>
+                      {r.events.map((e, i) => (
+                        <div className="run-event" key={i}>
+                          {e.status === "error" || e.status === "retrying" ? (
+                            <AlertCircle className="amber-text" size={20} />
+                          ) : (
+                            <CheckCircle2 size={20} />
+                          )}
+                          <div>
+                            <b>{e.label}</b>
+                            <p>{e.message}</p>
+                            {e.failures?.length > 0 && (
+                              <details>
+                                <summary>Pages requiring attention</summary>
+                                <ul>
+                                  {e.failures.map((failure) => (
+                                    <li key={failure.url}>
+                                      {safeLink(failure.url) ? (
+                                        <a href={safeLink(failure.url)} target="_blank" rel="noreferrer">
+                                          {failure.url}
+                                        </a>
+                                      ) : "Source page"}
+                                      {" · "}{failure.reason}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </details>
+                            )}
+                          </div>
+                          {e.count > 0 && <span>{e.count} leads</span>}
+                        </div>
+                      ))}
+                      {r.status === "running" && (
+                        <div className="run-event">
+                          <Loader2 className="spin" size={19} />
+                          <b>Checking the next source…</b>
+                        </div>
+                      )}
+                    </section>
+                  ))}
+                </div>
+              ) : (
+                <Empty
+                  icon={Radio}
+                  title="Your agent’s work, made visible."
+                  text="Start a search to see which sources were checked, what was found and what needs a closer look."
+                  action={"Run new search"}
+                  onAction={startSearch}
+                />
+              )}
+            </>
+          )}
+          <footer>
+            <span className="footer-brand">firstrole.</span>
+            <span>Built for first steps. Backed by evidence.</span>
+            <button onClick={() => setModal("help")}>
+              About this workspace <ArrowUpRight size={12} />
+            </button>
+          </footer>
+        </main>
+      </div>
+      {toast && (
+        <div className="toast" role="status">
+          <CheckCircle2 size={18} />
+          <span>{toast}</span>
+          <button
+            className="icon-button"
+            aria-label="Dismiss notification"
+            onClick={() => setToast("")}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {visibleSelection && (
+        <div className="overlay" onClick={() => setSelected(null)}>
+          <section
+            className="drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="job-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="drawer-top">
+              <span>{"VERIFICATION RECORD"}</span>
+              <button
+                className="icon-button"
+                aria-label="Close job details"
+                onClick={() => setSelected(null)}
+              >
+                <X size={21} />
+              </button>
+            </div>
+            <div className={`company-logo ${selected.color || "mint"}`}>
+              {selected.company[0]}
+            </div>
+            <h2 id="job-title">{selected.title}</h2>
+            <p className="drawer-company">
+              {selected.company} <span>·</span> {selected.location}
+            </p>
+            <div className="drawer-tags">
+              <span
+                className={`badge ${selected.status === "verified" ? "green" : selected.status === "rejected" ? "red" : "amber"}`}
+              >
+                {selected.status === "verified"
+                  ? "Verified fresher"
+                  : selected.status === "rejected"
+                    ? "Excluded"
+                    : "Needs review"}
+              </span>
+              <span className="badge neutral">{selected.track}</span>
+            </div>
+
+            <div className="evidence-box">
+              <div>
+                <ShieldCheck size={20} />
+                <h3>What the evidence says</h3>
+              </div>
+              {selected.quote && <blockquote>“{selected.quote}”</blockquote>}
+              <p>{selected.reason}</p>
+              <small>
+                <Clock size={13} /> {"Last checked"} ·{" "}
+                {date(selected.checkedAt)}
+              </small>
+            </div>
+            <div className="detail-section">
+              <h3>Verification trail</h3>
+              {[
+                ["Official company source", selected.sourceLinked],
+                ["Independent vacancy recheck", selected.independentCheck],
+                ["Complete staff review", selected.staffReviewed],
+              ].map(([label, ok]) => (
+                <div className="check-row" key={label}>
+                  {ok ? <CheckCircle2 size={17} /> : <Clock size={17} />}
+                  <span>{label}</span>
+                  <b>{ok ? "Confirmed" : "Pending"}</b>
+                </div>
+              ))}
+            </div>
+            <div className="detail-section">
+              <h3>Skills & requirements</h3>
+              <div className="small-tags">
+                {selected.skills?.map((s) => (
+                  <span key={s}>{s}</span>
+                ))}
+              </div>
+              {selected.official && (
+                <p className="description">
+                  Applications open{" "}
+                  {selected.openingDate ?? "date not published"} · Close{" "}
+                  {selected.closingDate ?? "date not published"}
+                </p>
+              )}
+              {isStaff && selected.signals?.length > 0 && (
+                <ul aria-label="Listing checks">
+                  {selected.signals.map((signal) => (
+                    <li key={signal}>{signal}</li>
+                  ))}
+                </ul>
+              )}
+              <p className="description">{selected.description}</p>
+            </div>
+            {isStaff &&
+              (safeLink(selected.officialUrl) ||
+                safeLink(selected.discoveryUrl)) && (
+                <a
+                  className="source-link"
+                  href={
+                    safeLink(selected.officialUrl) ||
+                    safeLink(selected.discoveryUrl)
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink size={15} />
+                  {selected.officialUrl
+                    ? "Read the official vacancy"
+                    : "Read the discovery lead"}
+                  <ArrowUpRight size={15} />
+                </a>
+              )}
+            {isStaff && selected.status !== "verified" && (
+              <div className="review-controls">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={reviewed}
+                    onChange={(e) => setReviewed(e.target.checked)}
+                  />
+                  I have read the complete official requirements, including
+                  experience, location, degree and batch restrictions.
+                </label>
+                <div>
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => recheck(selected)}
+                  >
+                    Recheck official source
+                  </button>
+                  <button
+                    className="button primary"
+                    disabled={!reviewed || busy}
+                    onClick={() => recheck(selected, true)}
+                  >
+                    Review & publish
+                  </button>
+                </div>
+              </div>
+            )}
+            {selected.status === "verified" && (
+              <div className="drawer-actions">
+                <button
+                  className="button secondary"
+                  onClick={() => save(selected)}
+                >
+                  <Bookmark
+                    size={16}
+                    fill={
+                      data.saved.includes(selected.id) ? "currentColor" : "none"
+                    }
+                  />
+                  {data.saved.includes(selected.id) ? "Saved" : "Save job"}
+                </button>
+                {safeLink(selected.officialUrl) && (
+                  <a
+                    className="button primary"
+                    href={safeLink(selected.officialUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <ExternalLink size={16} /> Apply on employer site
+                  </a>
+                )}
+                {isStaff && (
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => referrals(selected)}
+                  >
+                    <Users size={16} /> Find a referral
+                  </button>
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+      {isStudent && modal === "preferences" && (
+        <div className="overlay centered" onClick={() => setModal(null)}>
+          <section
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preferences-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button
+              className="icon-button modal-close"
+              aria-label="Close preferences"
+              onClick={() => setModal(null)}
+            >
+              <X size={20} />
+            </button>
+            <h2 id="preferences-title">Job preferences</h2>
+            <p>Choose which verified jobs you want to see first.</p>
+            <form className="preferences-form" onSubmit={savePreferences}>
+              <label>
+                Role
+                <select
+                  value={preferenceDraft.track ?? ""}
+                  onChange={(event) =>
+                    setPreferenceDraft({
+                      ...preferenceDraft,
+                      track: event.target.value || null,
+                    })
+                  }
+                >
+                  <option value="">All roles</option>
+                  {tracks.map((name) => (
+                    <option key={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                City or state
+                <input
+                  value={preferenceDraft.location}
+                  maxLength={80}
+                  placeholder="All India"
+                  onChange={(event) =>
+                    setPreferenceDraft({
+                      ...preferenceDraft,
+                      location: event.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label className="preference-toggle">
+                <input
+                  type="checkbox"
+                  checked={preferenceDraft.remote}
+                  onChange={(event) =>
+                    setPreferenceDraft({
+                      ...preferenceDraft,
+                      remote: event.target.checked,
+                    })
+                  }
+                />
+                Include remote roles open to applicants in India
+              </label>
+              <button
+                className="button primary"
+                type="submit"
+                disabled={savingPreferences}
+              >
+                {savingPreferences ? "Saving…" : "Save preferences"}
+              </button>
+            </form>
+          </section>
+        </div>
+      )}
+      {modal && modal !== "preferences" && (
+        <div className="overlay centered" onClick={() => setModal(null)}>
+          <section
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="icon-button modal-close"
+              aria-label="Close dialog"
+              onClick={() => setModal(null)}
+            >
+              <X size={20} />
+            </button>
+            <span className="modal-icon">
+              {modal === "happenstance" ? (
+                <Users />
+              ) : modal === "setup" ? (
+                <Plug />
+              ) : (
+                <ShieldCheck />
+              )}
+            </span>
+            <h2 id="modal-title">
+              {modal === "policy"
+                ? "Fresher means zero required experience."
+                : modal === "setup"
+                  ? "Connect the live search workspace."
+                  : modal === "happenstance"
+                    ? "Make your network part of the search."
+                    : "A better first step, with evidence."}
+            </h2>
+            {modal === "policy" ? (
+              <>
+                <p>
+                  Before a job appears in the student feed, it must pass all of
+                  these checks.
+                </p>
+                <ol className="modal-list">
+                  <li>
+                    The exact active vacancy is on an official employer page or
+                    an employer-linked ATS.
+                  </li>
+                  <li>
+                    The full requirements explicitly accept freshers or require
+                    no experience.
+                  </li>
+                  <li>
+                    No positive minimum, mixed range or unresolved experience
+                    condition remains.
+                  </li>
+                  <li>
+                    A second source check and staff review confirm the evidence.
+                  </li>
+                  <li>The official evidence is less than 24 hours old.</li>
+                </ol>
+                <div className="notice compact">
+                  “Junior”, “graduate” and “entry level” are never sufficient on
+                  their own. A vacancy can change after checking; always read
+                  the application page.
+                </div>
+              </>
+            ) : modal === "setup" ? (
+              <>
+                <p>
+                  The website and its storage are ready. An administrator must
+                  configure these server settings to enable live discovery.
+                </p>
+                <div className="setup-item">
+                  <b>1. Public search discovery</b>
+                  <p>
+                    Add <code>BRAVE_SEARCH_API_KEY</code> to discover indexed
+                    leads across LinkedIn, Naukri and other sites.
+                  </p>
+                  <a
+                    href="https://api-dashboard.search.brave.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Brave Search API <ArrowUpRight size={13} />
+                  </a>
+                </div>
+                <div className="setup-item">
+                  <b>2. Approved company sources</b>
+                  <p>
+                    Set <code>COMPANY_SOURCES</code> to the approved employer
+                    name, careers URL, Greenhouse or Lever provider and board
+                    ID. The careers page must link to that exact board.
+                  </p>
+                </div>
+                <div className="setup-item">
+                  <b>3. Run, review, publish</b>
+                  <p>
+                    Run a live search, open Verification review and recheck
+                    official evidence. Only eligible records can be approved.
+                  </p>
+                </div>
+                <p className="muted">
+                  Credentials belong in the server’s secret settings. Never
+                  paste keys into a job description or the frontend.
+                </p>
+              </>
+            ) : modal === "happenstance" ? (
+              <>
+                <p>
+                  Happenstance helps research people at a company using an
+                  authorized account. No emails or connection requests are sent
+                  by FirstRole.
+                </p>
+                <ol className="modal-list">
+                  <li>Connect the intended account in Happenstance.</li>
+                  <li>
+                    Configure <code>HAPPENSTANCE_API_KEY</code> in the server’s
+                    secret settings.
+                  </li>
+                  <li>
+                    Set <code>HAPPENSTANCE_DAILY_LIMIT</code> to an approved
+                    request budget. Provider credits may be used.
+                  </li>
+                  <li>Open a verified job and select “Find a referral”.</li>
+                </ol>
+                <a
+                  className="button primary"
+                  href="https://happenstance.ai/chat"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open Happenstance <ArrowUpRight size={15} />
+                </a>
+                <p className="muted">
+                  Profile links and introduction paths must come from provider
+                  evidence. We never invent mutual connections.
+                </p>
+              </>
+            ) : (
+              <>
+                <p>
+                  FirstRole is your institute’s workspace for Java, Python, data
+                  science and data analyst opportunities.
+                </p>
+                <ol className="modal-list">
+                  <li>
+                    <b>Discover:</b> gather leads from configured job sources.
+                  </li>
+                  <li>
+                    <b>Verify:</b> check the exact official vacancy and complete
+                    requirements.
+                  </li>
+                  <li>
+                    <b>Review:</b> keep uncertain or experienced jobs out of the
+                    student feed.
+                  </li>
+                  <li>
+                    <b>Connect:</b> research relevant professionals or save
+                    official company contact sources.
+                  </li>
+                </ol>
+                <p>
+                  {
+                    "Find openings confirmed by the institute and apply through the employer's website."
+                  }
+                </p>
+              </>
+            )}
+            <button
+              className="button secondary modal-done"
+              onClick={() => setModal(null)}
+            >
+              Got it <Check size={15} />
+            </button>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+function Stat({ label, value, icon: Icon, note, color = "", onClick }) {
+  return (
+    <div
+      className={`stat-card ${onClick ? "clickable" : ""}`}
+      onClick={onClick}
+      {...(onClick
+        ? {
+            role: "button",
+            tabIndex: 0,
+            onKeyDown: (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            },
+          }
+        : {})}
+    >
+      <div>
+        <span>{label}</span>
+        <Icon className={color} size={18} />
+      </div>
+      <strong>{String(value).padStart(2, "0")}</strong>
+      <small>
+        {note}
+        {onClick && <ArrowUpRight size={12} />}
+      </small>
+    </div>
+  );
+}
+function JobCard({ job, saved, onSave, onOpen }) {
+  const Icon = icons[job.track] || Briefcase;
+  return (
+    <article className="job-card">
+      <div className="job-top">
+        <div className={`company-logo ${job.color || "mint"}`}>
+          {job.initial || job.company[0]}
+        </div>
+        <div>
+          <b>{job.company}</b>
+          <span>{job.track}</span>
+        </div>
+        <button
+          className={`bookmark-button ${saved ? "saved" : ""}`}
+          aria-label={saved ? `Unsave ${job.title}` : `Save ${job.title}`}
+          aria-pressed={saved}
+          onClick={onSave}
+        >
+          <Bookmark size={18} fill={saved ? "currentColor" : "none"} />
+        </button>
+      </div>
+      <button className="job-title" onClick={onOpen}>
+        <h3>{job.title}</h3>
+      </button>
+      <div className="job-location">
+        <MapPin size={14} />
+        {job.location}
+      </div>
+      <div className="job-meta">
+        <span>
+          <Briefcase size={13} />
+          Full-time
+        </span>
+        <i />
+        {job.mode || "See location"}
+      </div>
+      <div className="skills">
+        {job.skills?.slice(0, 3).map((s) => (
+          <span key={s}>{s}</span>
+        ))}
+      </div>
+      <div className="verified-strip">
+        <ShieldCheck size={14} />
+        <b>Verified fresher</b>
+        <span>0 years required</span>
+      </div>
+      <div className="job-bottom">
+        <span>
+          <Clock size={12} />
+          {ago(job.checkedAt)}
+        </span>
+        <button onClick={onOpen}>
+          View opportunity <ArrowUpRight size={15} />
+        </button>
+      </div>
+    </article>
+  );
+}
+function Empty({ icon: Icon, title, text, action, onAction }) {
+  return (
+    <div className="empty">
+      <span>
+        <Icon size={29} />
+      </span>
+      <h2>{title}</h2>
+      <p>{text}</p>
+      {action && (
+        <button className="button secondary" onClick={onAction}>
+          {action}
+          <ArrowRight size={15} />
+        </button>
+      )}
+    </div>
+  );
+}
+function People({ data }) {
+  const people = Array.isArray(data?.people) ? data.people : [];
+  return (
+    <div>
+      {people.length ? (
+        people.map((p, i) => {
+          const profile = safeLink(p.linkedin_url),
+            provider = safeLink(p.happenstance_url);
+          return (
+            <div className="person-row" key={p.person_id || i}>
+              <Users size={20} />
+              <div>
+                <b>{p.name || "Provider result"}</b>
+                <p>
+                  {p.headline ||
+                    [p.current_title, p.current_company]
+                      .filter(Boolean)
+                      .join(" · ") ||
+                    "Review the source for current affiliation."}
+                </p>
+                <span className="badge neutral">
+                  {p.relationship?.you_know_them
+                    ? "Known connection in the connected account"
+                    : "No direct connection confirmed"}
+                </span>
+                {p.rationale_markdown && <p>{p.rationale_markdown}</p>}
+                <div className="person-links">
+                  {profile && (
+                    <a href={profile} target="_blank" rel="noreferrer">
+                      LinkedIn profile <ArrowUpRight size={13} />
+                    </a>
+                  )}
+                  {provider && (
+                    <a href={provider} target="_blank" rel="noreferrer">
+                      View network evidence <ArrowUpRight size={13} />
+                    </a>
+                  )}
+                </div>
+                {p.mutuals?.length > 0 && (
+                  <p>
+                    {p.mutuals.length} possible introduction{" "}
+                    {p.mutuals.length === 1 ? "path" : "paths"} returned. Review
+                    the people and supporting evidence in Happenstance before
+                    requesting an introduction.
+                  </p>
+                )}
+                {p.links?.filter((l) => safeLink(l.url)).length > 0 && (
+                  <details>
+                    <summary>Supporting sources</summary>
+                    {p.links
+                      .filter((l) => safeLink(l.url))
+                      .map((l, j) => (
+                        <p key={j}>
+                          <a
+                            href={safeLink(l.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {l.title || l.label || new URL(l.url).hostname}
+                            <ArrowUpRight size={13} />
+                          </a>
+                        </p>
+                      ))}
+                  </details>
+                )}
+              </div>
+            </div>
+          );
+        })
+      ) : (
+        <p>No supported people were returned for this search.</p>
+      )}
+      {data?.has_more && (
+        <p className="muted">
+          Showing the first provider page. More results may be available in
+          Happenstance.
+        </p>
+      )}
+    </div>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);

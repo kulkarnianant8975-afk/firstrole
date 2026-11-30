@@ -1,0 +1,665 @@
+import {collectLeads, recordSource} from "./collection.mjs";
+import { assess, visible, TRACKS, MAX_AGE } from "./policy.mjs";
+import {
+  registry,
+  discoverCompany,
+  discoverWeb,
+  inspectOne,
+  read,
+} from "./providers.mjs";
+const json = (body, status = 200) =>
+  Response.json(body, {
+    status,
+    headers: {
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+const decode = (row) => ({ ...JSON.parse(row.payload), id: row.id });
+const err = (message, status = 400) =>
+  Object.assign(new Error(message), { status });
+async function all(db, sql, ...params) {
+  return (
+    await db
+      .prepare(sql)
+      .bind(...params)
+      .all()
+  ).results;
+}
+async function insertJob(db, job) {
+  await db
+    .prepare(
+      "INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING",
+    )
+    .bind(job.id, job.status, job.checkedAt, JSON.stringify(job))
+    .run();
+}
+async function jobRow(db, id) {
+  const row = await db
+    .prepare("SELECT * FROM jobs WHERE id=?")
+    .bind(id)
+    .first();
+  if (!row) throw err("Job not found.", 404);
+  return row;
+}
+async function jobBy(db, id) {
+  return decode(await jobRow(db, id));
+}
+async function replaceJob(db, job, previous) {
+  const result = await db.prepare(
+    "UPDATE jobs SET status=?,checked_at=?,payload=? WHERE id=? AND payload=?",
+  ).bind(job.status, job.checkedAt, JSON.stringify(job), job.id, previous.payload).run();
+  return Boolean(result.meta.changes);
+}
+async function trackCoverage(db, now) {
+  const rows = await all(db, `SELECT json_extract(payload,'$.track') AS track,
+    COUNT(*) AS leads,
+    SUM(CASE WHEN json_extract(payload,'$.independentCheck')=1 THEN 1 ELSE 0 END) AS matched,
+    SUM(CASE WHEN status='review' THEN 1 ELSE 0 END) AS held,
+    SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) AS rejected,
+    SUM(CASE WHEN status='verified' AND checked_at>=? THEN 1 ELSE 0 END) AS verified
+    FROM jobs GROUP BY track`, now - MAX_AGE);
+  return TRACKS.map(track => rows.find(row => row.track === track) ||
+    { track, leads: 0, matched: 0, held: 0, rejected: 0, verified: 0 });
+}
+function connection(env) {
+  const count = registry(env).length;
+  return [
+    {
+      id: "web",
+      name: "Web discovery",
+      detail: env.BRAVE_SEARCH_API_KEY
+        ? "Admin-connected index search across LinkedIn, Naukri and public career pages; search coverage is still partial."
+        : "Requires an administrator-configured backend search provider. Students do not enter provider keys.",
+      state: env.BRAVE_SEARCH_API_KEY ? "Configured" : "Not connected",
+    },
+    {
+      id: "ats",
+      name: "Company careers",
+      detail: `${count} approved employer ${count === 1 ? "source" : "sources"} · Greenhouse, Lever, Workable and career pages`,
+      state: count ? "Configured" : "Needs company setup",
+    },
+    {
+      id: "happenstance",
+      name: "Happenstance",
+      detail: "Company contacts and supported introduction paths",
+      state: env.HAPPENSTANCE_API_KEY
+        ? Number(env.HAPPENSTANCE_DAILY_LIMIT) > 0
+          ? "Configured"
+          : "Set request budget"
+        : "Not connected",
+    },
+  ];
+}
+const DAILY_OWNER = "__firstrole_daily__";
+const SEARCH_INTERVAL_HOURS = 4;
+const MAX_TASKS_PER_RUN = 420;
+const defaultPreferences = { track: null, location: "", remote: false };
+
+function configuredValues(value) {
+  return typeof value === "string"
+    ? value.split(",").map((entry) => entry.trim()).filter(Boolean)
+    : [];
+}
+
+export function isStaff(request, env) {
+  const id = request.headers.get("oai-authenticated-user-id");
+  if (!id) return false;
+  const email = request.headers.get("oai-authenticated-user-email")?.toLowerCase();
+  return configuredValues(env.FIRSTROLE_STAFF_IDS).includes(id) ||
+    Boolean(email && configuredValues(env.FIRSTROLE_STAFF_EMAILS)
+      .some((allowed) => allowed.toLowerCase() === email));
+}
+
+function discoveryTasks(env, scheduledSlot) {
+  const tasks = [];
+  if (env.BRAVE_SEARCH_API_KEY) {
+    for (const track of TRACKS) {
+      tasks.push({ type: "web", track, label: `Search · ${track}` });
+      if (scheduledSlot !== undefined) {
+        const regions = ["Maharashtra", "Gujarat", "Delhi NCR", "Karnataka", "Telangana", "Tamil Nadu", "Kerala", "Rajasthan"];
+        const slot = Math.floor(scheduledSlot / 4);
+        const domain = slot % 2 === 0 ? "linkedin.com" : "naukri.com";
+        // Search results expose multiple pages. Rotate each portal through pages
+        // across scheduled windows so a single high-volume query cannot monopolize
+        // the first page of results.
+        const offset = Math.floor(slot / 2);
+        tasks.push({ type: "web", track, domain, offset, label: `${domain} · ${track} · page ${offset + 1}` });
+        const region = regions[(slot + Math.floor(Date.now() / 86400000)) % regions.length];
+        tasks.push({ type: "web", track, region, label: `${region} · ${track}` });
+      }
+    }
+  } else {
+    // Record the missing broad-discovery provider as an explicit failed source.
+    // Otherwise a run of only curated employer feeds can look like a complete
+    // India-wide search even though public-index discovery never ran.
+    tasks.push({ type: "coverage", label: "Web discovery · backend provider not configured" });
+  }
+  for (const company of registry(env).filter(source =>
+    source.provider !== "official-html" || /^\/(?:[a-z0-9_.-]+\/)*$/i.test(source.postingPath || "")))
+    tasks.push({ type: "company", company, label: `Official careers · ${company.company}` });
+  return tasks;
+}
+
+async function createRun(db, id, owner, tasks) {
+  if (!tasks.length)
+    throw err("No employer sources are configured. Staff must add approved company sources before discovery can run.", 409);
+  const now = Date.now();
+  await db.prepare(
+    "INSERT INTO runs (id,owner,status,created_at,updated_at,lease_until,step,payload) VALUES (?,?,?,?,?,0,0,?) ON CONFLICT DO NOTHING",
+  ).bind(id, owner, "running", now, now,
+    JSON.stringify({ id, tasks, events: [], total: tasks.length })).run();
+  const row = await db.prepare(
+    "SELECT * FROM runs WHERE owner=? AND status='running' ORDER BY created_at ASC LIMIT 1",
+  ).bind(owner).first();
+  if (row) return row;
+  return db.prepare("SELECT * FROM runs WHERE id=? AND owner=?").bind(id, owner).first();
+}
+
+async function executeTask(db, env, task) {
+  if (task.type === "coverage") {
+    return {
+      jobs: [],
+      partial: true,
+      failures: [{ source: "public-web-search", retryable: false }],
+      coverage: "Broad web discovery was not run: the administrator has not configured a backend search provider. Employer feeds and alerts do not provide complete India-wide coverage.",
+    };
+  }
+  if (task.type === "recheck") {
+    const previous = await jobRow(db, task.jobId);
+    const old = decode(previous);
+    const company = registry(env).find((source) =>
+      source.provider === old.provider && (source.board === old.board || (source.provider === "official-html" && source.careerUrl === old.careerUrl)));
+    try {
+      if (!company) throw new Error("The approved employer source is no longer configured.");
+      let fresh = await inspectOne(company, old.requisitionId);
+      fresh.staffReviewed = Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);
+      if (fresh.staffReviewed) fresh.reviewedBy = old.reviewedBy;
+      fresh = { ...fresh, ...assess(fresh) };
+      await replaceJob(db, fresh, previous);
+      return { jobs: [], coverage: fresh.reason };
+    } catch (error) {
+      if (error.retryable) throw error;
+      await replaceJob(db, { ...old, status: "review", active: false,
+        reason: "Daily recheck failed. " + error.message }, previous);
+      throw error;
+    }
+  }
+  const result = task.type === "web"
+    ? await discoverWeb(task.track, env.BRAVE_SEARCH_API_KEY, registry(env), task)
+    : await discoverCompany(task.company, task.retryUrls);
+  for (const job of result.jobs) {
+    await recordSource(db, job.id, job.officialUrl, "official");
+    await recordSource(db, job.id, job.discoveryUrl, "indexed-web");
+    const existing = await db.prepare("SELECT * FROM jobs WHERE id=?").bind(job.id).first();
+    // A catalog scan must not replace evidence already established by a detail recheck.
+    if (!existing) await insertJob(db, job);
+    else if (existing.status !== "verified" &&
+        (!decode(existing).independentCheck || job.independentCheck))
+      await replaceJob(db, job, existing);
+  }
+  if (result.contact)
+    await db.prepare(
+      "INSERT INTO contacts (id,payload) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+    ).bind(result.contact.id, JSON.stringify(result.contact)).run();
+  return result;
+}
+
+async function advanceRun(db, env, row) {
+  if (row.status !== "running") return { id: row.id, status: row.status };
+  const now = Date.now();
+  const lease = await db.prepare(
+    "UPDATE runs SET lease_until=?,updated_at=? WHERE id=? AND owner=? AND status='running' AND lease_until<?",
+  ).bind(now + 90000, now, row.id, row.owner, now).run();
+  if (!lease.meta.changes) return { id: row.id, status: "running", busy: true };
+  // Read the checkpoint after acquiring the lease. A competing caller may have advanced it.
+  row = await db.prepare("SELECT * FROM runs WHERE id=?").bind(row.id).first();
+  const run = decode(row);
+  const readyIndex = run.tasks.findIndex((item, index) =>
+    index >= row.step && (!item.notBefore || item.notBefore <= now));
+  if (readyIndex < 0 && row.step < run.tasks.length) {
+    const nextAttemptAt = Math.min(...run.tasks.slice(row.step).map((item) => item.notBefore));
+    await db.prepare("UPDATE runs SET lease_until=0 WHERE id=? AND lease_until=?")
+      .bind(row.id, row.lease_until).run();
+    return { id: row.id, status: "running", nextAttemptAt, step: row.step, total: run.tasks.length };
+  }
+  const task = run.tasks[readyIndex];
+  if (readyIndex > row.step)
+    [run.tasks[row.step], run.tasks[readyIndex]] = [task, run.tasks[row.step]];
+  let event;
+  try {
+    if (!task) throw new Error("No pending source task.");
+    const result = await executeTask(db, env, task);
+    // New official leads join this run so discovery is followed by an independent recheck.
+    for (const job of result.jobs) {
+      const alreadyQueued = run.tasks.some((candidate) => candidate.jobId === job.id);
+      if (job.status !== "rejected" && job.official && job.provider && job.requisitionId &&
+          !alreadyQueued && run.tasks.length < MAX_TASKS_PER_RUN)
+        run.tasks.push({ type: "recheck", jobId: job.id,
+          label: `Recheck · ${job.company} · ${job.title}` });
+    }
+    const failedPages = result.failures || [];
+    const retryPages = failedPages.filter(failure => failure.retryable);
+    const retryDelay = Math.max(10_000 * (2 ** (task.attempt || 0)), ...retryPages.map(page => page.retryAfter));
+    const retryDetails = row.owner === DAILY_OWNER && retryPages.length > 0 &&
+      (task.attempt || 0) < 2 && retryDelay <= 3600000 && run.tasks.length < MAX_TASKS_PER_RUN;
+    if (retryDetails)
+      run.tasks.push({ ...task, retryUrls: retryPages.map(page => page.url),
+        attempt: (task.attempt || 0) + 1, notBefore: Date.now() + retryDelay });
+    run.total = run.tasks.length;
+    const retryCoversFailures = retryDetails && retryPages.length === failedPages.length &&
+      failedPages.length > 0;
+    event = { label: task.label, status: result.partial ? (retryCoversFailures ? "retrying" : "error") : "complete",
+      failures: failedPages,
+      message: result.coverage + (retryDetails ? " Failed pages have been queued for retry." : ""),
+      count: result.jobs.length, time: Date.now() };
+  } catch (error) {
+    const attempt = task?.attempt || 0;
+    const delay = Math.max(10_000 * (2 ** attempt), error.retryAfter || 0);
+    const retry = row.owner === DAILY_OWNER && task && error.retryable && attempt < 2 &&
+      delay <= 60 * 60_000 && run.tasks.length < MAX_TASKS_PER_RUN;
+    if (retry) run.tasks.push({ ...task, attempt: attempt + 1, notBefore: Date.now() + delay });
+    run.total = run.tasks.length;
+    event = { label: task?.label || "Source task", status: retry ? "retrying" : "error",
+      message: (error.message || "Source unavailable.") + (retry ? " A retry is queued." : ""),
+      count: 0, time: Date.now() };
+  }
+  run.events.push(event);
+  const step = row.step + 1;
+  const status = step >= run.tasks.length
+    ? (run.events.some((entry) => entry.status === "error") ? "partial" : "completed")
+    : "running";
+  const checkpoint = await db.prepare(
+    "UPDATE runs SET status=?,step=?,lease_until=0,updated_at=?,payload=? WHERE id=? AND owner=? AND lease_until=? AND step=?",
+  ).bind(status, step, Date.now(), JSON.stringify(run), row.id, row.owner, row.lease_until, row.step).run();
+  if (!checkpoint.meta.changes) return { id: row.id, status: "running", busy: true };
+  return { id: row.id, status, event, step, total: run.tasks.length };
+}
+
+// Callable only from the authenticated staff MCP adapter. There is no public HTTP bypass.
+export async function advanceDaily(env) {
+  try {
+    if (!env.DB) throw err("Storage is unavailable.", 503);
+    const db = env.DB;
+    const indiaTime = new Date(Date.now() + 330 * 60_000);
+    indiaTime.setUTCHours(
+      Math.floor(indiaTime.getUTCHours() / SEARCH_INTERVAL_HOURS) * SEARCH_INTERVAL_HOURS,
+      0, 0, 0,
+    );
+    const id = "daily:" + indiaTime.toISOString().slice(0, 13);
+    let row = await db.prepare(
+      "SELECT * FROM runs WHERE owner=? AND status='running' ORDER BY created_at ASC LIMIT 1",
+    ).bind(DAILY_OWNER).first();
+    if (!row) row = await db.prepare("SELECT * FROM runs WHERE id=? AND owner=?").bind(id, DAILY_OWNER).first();
+    if (!row) {
+      const approved = await all(db,
+        "SELECT * FROM jobs WHERE status IN ('verified','review') ORDER BY status DESC, checked_at ASC LIMIT 500");
+      const rechecks = approved.map(decode).filter((job) => job.official && job.provider && job.requisitionId)
+        .slice(0, 200).map((job) => ({ type: "recheck", jobId: job.id,
+          label: `Recheck · ${job.company} · ${job.title}` }));
+      row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())]);
+    }
+    const outcome = await advanceRun(db, env, row);
+    const resumedOlderRun = row.id !== id && ["completed", "partial"].includes(outcome.status);
+    return json({ ...outcome, day: row.id.slice("daily:".length, "daily:".length + 10),
+      ...(resumedOlderRun ? { status: "running", completedPreviousRun: row.id, resumeToday: true } : {}) });
+  } catch (error) {
+    return json({ error: error.message || "Daily search could not finish." }, error.status || 500);
+  }
+}
+
+export async function handleAPI(request, env) {
+  try {
+    if (!env.DB)
+      throw err(
+        "Storage is not available. Contact the workspace administrator.",
+        503,
+      );
+    const owner = request.headers.get("oai-authenticated-user-id");
+    if (!owner) throw err("Sign in to view verified jobs and save your preferences.", 401);
+    const staff = isStaff(request, env);
+    const url = new URL(request.url),
+      path = url.pathname;
+    if (request.method !== "GET") {
+      if (request.headers.get("origin") !== url.origin)
+        throw err("This action must be made from this workspace.", 403);
+      if (!request.headers.get("content-type")?.startsWith("application/json"))
+        throw err("JSON content is required.", 415);
+      if (Number(request.headers.get("content-length")) > 16000)
+        throw err("Request is too large.", 413);
+    }
+    const db = env.DB;
+    if (path === "/api/jobs" && request.method === "GET") {
+      const track = url.searchParams.get("track");
+      if (track && !TRACKS.includes(track)) throw err("Choose a supported role.");
+      const rawLimit = Number(url.searchParams.get("limit") || 25);
+      if (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100)
+        throw err("Page size must be between 1 and 100.");
+      const cursor = url.searchParams.get("cursor");
+      const separator = cursor?.indexOf(":") ?? -1;
+      const checkedAt = separator > 0 ? Number(cursor.slice(0, separator)) : Number.MAX_SAFE_INTEGER;
+      const jobId = separator > 0 ? cursor.slice(separator + 1) : "";
+      if (cursor && (separator < 1 || !Number.isSafeInteger(checkedAt) || !jobId || jobId.length > 250))
+        throw err("Invalid jobs cursor.");
+      const now = Date.now();
+      const rows = await all(db, `SELECT * FROM jobs WHERE status='verified' AND checked_at>=?
+        AND (checked_at<? OR (checked_at=? AND id>?))
+        AND (? IS NULL OR json_extract(payload,'$.track')=?)
+        ORDER BY checked_at DESC, id ASC LIMIT ?`, now - MAX_AGE, checkedAt, checkedAt, jobId,
+        track, track, rawLimit + 1);
+      const page = rows.slice(0, rawLimit);
+      const last = page.at(-1);
+      return json({
+        jobs: page.map(decode).filter(job => visible(job, now)),
+        nextCursor: rows.length > rawLimit ? last.checked_at + ":" + last.id : null,
+      });
+    }
+    const staffOnly = path === "/api/leads/import" || path === "/api/runs" || path.startsWith("/api/runs/") ||
+      path.startsWith("/api/jobs/") || path === "/api/referrals" || path.startsWith("/api/referrals/");
+    if (staffOnly && !staff) throw err("Staff access is required for this action.", 403);
+    if (path === "/api/leads/import" && request.method === "POST") {
+      const body=await request.json();
+      return json(await collectLeads(db,registry(env),body.leads));
+    }
+    if (path === "/api/state" && request.method === "GET") {
+      const [rows, reviewRows, runs, saved, contacts, refs, coverage] = await Promise.all([
+        all(db, "SELECT * FROM jobs WHERE status='verified' AND checked_at>=? ORDER BY checked_at DESC LIMIT 500",
+          Date.now() - MAX_AGE),
+        staff ? all(db, "SELECT * FROM jobs WHERE status<>'verified' OR checked_at<? ORDER BY checked_at DESC LIMIT 500",
+          Date.now() - MAX_AGE) : [],
+        all(
+          db,
+          "SELECT * FROM runs WHERE owner=? OR owner=? ORDER BY created_at DESC LIMIT 20",
+          owner, DAILY_OWNER,
+        ),
+        all(db, "SELECT job_id FROM saved WHERE owner=?", owner),
+        all(db, "SELECT * FROM contacts LIMIT 100"),
+        all(
+          db,
+          "SELECT * FROM referrals WHERE owner=? ORDER BY created_at DESC LIMIT 30",
+          owner,
+        ),
+        staff ? trackCoverage(db, Date.now()) : [],
+      ]);
+      const jobs = rows.map(decode);
+      const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
+      const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
+      return json({
+        jobs: jobs.filter((j) => visible(j)),
+        review: (staff ? [...jobs, ...reviewRows.map(decode)] : [])
+          .filter((j) => !visible(j))
+          .map((j) =>
+            j.status === "verified"
+              ? {
+                  ...j,
+                  status: "review",
+                  reason:
+                    "Evidence is older than 24 hours. Recheck before showing to students.",
+                }
+              : j,
+          ),
+        runs: (staff ? runs : []).map((r) => ({
+          ...decode(r),
+          status: r.status,
+          step: r.step,
+          createdAt: r.created_at,
+        })),
+        saved: saved.map((r) => r.job_id).filter((jobId) =>
+          staff || jobs.some((job) => job.id === jobId && visible(job))),
+        contacts: contacts.map(decode),
+        referrals: staff ? refs.map(decode) : [],
+        connections: staff ? connection(env) : [],
+        ...(staff ? { coverage } : {}),
+        user: { name: staff ? "Institute workspace" : "Student workspace", role: staff ? "staff" : "student" },
+        preferences,
+        pipeline: { lastCheckedAt: runs.length ? Math.max(...runs.map(r=>r.updated_at)) : null,
+          status: runs.reduce((latest, run) => !latest || run.updated_at > latest.updated_at ? run : latest, null)?.status || "not-started" },
+        canSearch: staff && (!!env.BRAVE_SEARCH_API_KEY || registry(env).length > 0),
+      });
+    }
+    if ((path === "/api/preferences" || path === "/api/profile") && request.method === "GET") {
+      const row = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
+      return json(row ? JSON.parse(row.payload) : defaultPreferences);
+    }
+    if ((path === "/api/preferences" || path === "/api/profile") && request.method === "POST") {
+      const body = await request.json();
+      if ((body.track !== null && !TRACKS.includes(body.track)) ||
+          typeof body.location !== "string" || body.location.length > 80 ||
+          typeof body.remote !== "boolean")
+        throw err("Choose one of the supported roles, a location, and a remote-work preference.");
+      const preferences = { track: body.track, location: body.location.trim(), remote: body.remote };
+      await db.prepare(
+        "INSERT INTO preferences (owner,payload,updated_at) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",
+      ).bind(owner, JSON.stringify(preferences), Date.now()).run();
+      return json(preferences);
+    }
+    if (path === "/api/runs" && request.method === "POST") {
+      const row = await createRun(db, crypto.randomUUID(), owner, discoveryTasks(env));
+      return json({ id: row.id }, 202);
+    }
+    const advance = path.match(/^\/api\/runs\/([^/]+)\/advance$/);
+    if (advance && request.method === "POST") {
+      const row = await db.prepare("SELECT * FROM runs WHERE id=? AND owner=?")
+        .bind(advance[1], owner).first();
+      if (!row) throw err("Search not found.", 404);
+      return json(await advanceRun(db, env, row));
+    }
+    const check = path.match(/^\/api\/jobs\/(.+)\/(recheck|approve)$/);
+    if (check && request.method === "POST") {
+      const id = decodeURIComponent(check[1]),
+        previous = await jobRow(db, id),
+        old = decode(previous),
+        c = registry(env).find(
+          (c) => c.provider === old.provider && (c.board === old.board || (c.provider === "official-html" && c.careerUrl === old.careerUrl)),
+        );
+      if (!c)
+        throw err(
+          "This search lead needs an approved employer-to-ATS mapping. Add the employer in Connections, then run the search again.",
+          409,
+        );
+      const body = await request.json();
+      if (check[2] === "approve" && body.reviewed !== true)
+        throw err("Confirm that you reviewed the complete requirements.");
+      let fresh;
+      try {
+        fresh = await inspectOne(c, old.requisitionId);
+      } catch (e) {
+        await replaceJob(db, {
+          ...old,
+          status: "review",
+          staffReviewed: false,
+          active: false,
+          reason: e.message,
+        }, previous);
+        throw err(e.message, 409);
+      }
+      const unchanged = Boolean(old.hash && old.hash === fresh.hash);
+      fresh.staffReviewed = unchanged &&
+        (old.staffReviewed || (check[2] === "approve" && assess(fresh).eligibleForApproval === true));
+      if (fresh.staffReviewed) fresh.reviewedBy = check[2] === "approve" ? owner : old.reviewedBy;
+      fresh = { ...fresh, ...assess(fresh) };
+      if (check[2] === "approve" && !unchanged)
+        fresh.reason =
+          "The evidence changed or has not been reviewed yet. Read the updated full description, then approve again.";
+      if (!(await replaceJob(db, fresh, previous)))
+        throw err("Another review updated this vacancy. Refresh the evidence before trying again.", 409);
+      return json(fresh);
+    }
+    if (path === "/api/saved" && request.method === "POST") {
+      const { jobId, saved } = await request.json();
+      if (typeof jobId !== "string" || typeof saved !== "boolean")
+        throw err("A job and saved state are required.");
+      const job = await jobBy(db, jobId);
+      if (saved && !staff && !visible(job)) throw err("Only currently verified jobs can be saved.", 409);
+      const id = owner + ":" + jobId;
+      if (saved)
+        await db
+          .prepare(
+            "INSERT INTO saved (id,owner,job_id,created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO NOTHING",
+          )
+          .bind(id, owner, jobId, Date.now())
+          .run();
+      else
+        await db
+          .prepare("DELETE FROM saved WHERE id=? AND owner=?")
+          .bind(id, owner)
+          .run();
+      return json({ ok: true });
+    }
+    if (path === "/api/referrals" && request.method === "POST") {
+      if (!env.HAPPENSTANCE_API_KEY)
+        throw err(
+          "Happenstance is not connected. Add its API key in the server settings.",
+          409,
+        );
+      const limit = Math.min(
+        20,
+        Math.max(0, Number(env.HAPPENSTANCE_DAILY_LIMIT) || 0),
+      );
+      if (!limit)
+        throw err(
+          "Set an explicit Happenstance daily request budget in the server settings first.",
+          409,
+        );
+      const { jobId, contactId } = await request.json();
+      let company, role;
+      if (typeof jobId === "string" && !contactId) {
+        const job = await jobBy(db, jobId);
+        if (!visible(job)) throw err("Choose a currently verified job for referral research.", 409);
+        company = job.company;
+        role = job.track;
+      } else if (typeof contactId === "string" && !jobId) {
+        const contact = await db.prepare("SELECT * FROM contacts WHERE id=?").bind(contactId).first();
+        const details = contact && decode(contact);
+        if (!details || !registry(env).some(source => source.careerUrl === details.careerUrl))
+          throw err("Choose a currently approved employer for referral research.", 409);
+        company = details.company;
+        role = "technology";
+      } else {
+        throw err("Choose one verified job or approved employer for referral research.");
+      }
+      const recent = await db
+        .prepare("SELECT COUNT(*) AS n FROM referrals WHERE created_at>?")
+        .bind(Date.now() - 86400000)
+        .first();
+      if (recent.n >= limit)
+        throw err(
+          "The daily Happenstance request budget has been reached.",
+          429,
+        );
+      // Reserve budget durably before the paid call. Failed or uncertain calls are not retried automatically.
+      const id = crypto.randomUUID(),
+        data = {
+          id,
+        company,
+          status: "starting",
+          createdAt: Date.now(),
+        };
+      const reservation = await db
+        .prepare(
+          "INSERT INTO referrals (id,owner,created_at,payload) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM referrals WHERE created_at>?)<?",
+        )
+        .bind(
+          id,
+          owner,
+          data.createdAt,
+          JSON.stringify(data),
+          Date.now() - 86400000,
+          limit,
+        )
+        .run();
+      if (!reservation.meta.changes)
+        throw err(
+          "The daily Happenstance request budget has been reached.",
+          429,
+        );
+      try {
+        const result = JSON.parse(
+          await read("https://api.happenstance.ai/v1/chat", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${env.HAPPENSTANCE_API_KEY}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              message: `Find current employees, early-career recruiters and relevant team members at ${company} for a fresher ${role} applicant in India. Return supported LinkedIn profile URLs and sources for current affiliation. Only state an introduction path if the connected account supports it. Do not send messages or invent contact details.`,
+            }),
+          }),
+        );
+        Object.assign(data, {
+          status: "running",
+          chatId: result.id,
+          turnId: result.turn_id,
+        });
+        if (!data.chatId || !data.turnId)
+          throw new Error(
+            "Provider did not return the expected chat and turn IDs.",
+          );
+      } catch (e) {
+        data.status = "error";
+        data.message =
+          "Happenstance request could not be confirmed. Check provider history before starting another request.";
+      }
+      await db
+        .prepare("UPDATE referrals SET payload=? WHERE id=? AND owner=?")
+        .bind(JSON.stringify(data), id, owner)
+        .run();
+      return json(data);
+    }
+    const referral = path.match(/^\/api\/referrals\/([^/]+)$/);
+    if (referral && request.method === "GET") {
+      const row = await db
+        .prepare("SELECT * FROM referrals WHERE id=? AND owner=?")
+        .bind(referral[1], owner)
+        .first();
+      if (!row) throw err("Referral search not found.", 404);
+      const data = decode(row);
+      if (
+        data.status === "running" &&
+        data.chatId &&
+        data.turnId &&
+        env.HAPPENSTANCE_API_KEY
+      ) {
+        const result = JSON.parse(
+          await read(
+            `https://api.happenstance.ai/v1/chat/${encodeURIComponent(data.chatId)}/turns/${encodeURIComponent(data.turnId)}`,
+            {
+              headers: { Authorization: `Bearer ${env.HAPPENSTANCE_API_KEY}` },
+            },
+          ),
+        );
+        if (result.status === "completed") {
+          data.status = "completed";
+          data.people = JSON.parse(
+            await read(
+              `https://api.happenstance.ai/v1/chat/${encodeURIComponent(data.chatId)}/people`,
+              {
+                headers: {
+                  Authorization: `Bearer ${env.HAPPENSTANCE_API_KEY}`,
+                },
+              },
+            ),
+          );
+        } else if (["failed", "cancelled"].includes(result.status)) {
+          data.status = "error";
+          data.message = "The provider did not complete this search.";
+        }
+        await db
+          .prepare("UPDATE referrals SET payload=? WHERE id=? AND owner=?")
+          .bind(JSON.stringify(data), data.id, owner)
+          .run();
+      }
+      return json(data);
+    }
+    return json({ error: "Endpoint not found." }, 404);
+  } catch (e) {
+    return json(
+      {
+        error: e.status
+          ? e.message
+          : "This request could not finish. Please try again; no result has been assumed.",
+      },
+      e.status || 500,
+    );
+  }
+}

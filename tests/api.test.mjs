@@ -1,0 +1,483 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+import { handleAPI, isStaff, advanceDaily } from "../server/api.mjs";
+function db() {
+  const sql = new DatabaseSync(":memory:");
+  for (const file of readdirSync("drizzle")
+    .filter((f) => f.endsWith(".sql"))
+    .sort())
+    sql.exec(readFileSync("drizzle/" + file, "utf8"));
+  return {
+    sql,
+    prepare(q) {
+      let args = [];
+      const s = {
+        bind(...v) {
+          args = v;
+          return s;
+        },
+        async all() {
+          return { results: sql.prepare(q).all(...args) };
+        },
+        async first() {
+          return sql.prepare(q).get(...args) || null;
+        },
+        async run() {
+          return { meta: { changes: sql.prepare(q).run(...args).changes } };
+        },
+      };
+      return s;
+    },
+  };
+}
+function req(path, body, owner = "owner") {
+  return new Request("https://firstrole.test/api" + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      ...(owner ? { "oai-authenticated-user-id": owner } : {}),
+      origin: "https://firstrole.test",
+      "content-type": "application/json",
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+test("live state requires authenticated identity", async () =>
+  assert.equal(
+    (await handleAPI(req("/state", undefined, null), { DB: db(), FIRSTROLE_STAFF_IDS: "owner,other,different-user" })).status,
+    401,
+  ));
+test("fresh live workspace has no invented jobs and source statuses", async () => {
+  const r = await handleAPI(req("/state"), { DB: db(), FIRSTROLE_STAFF_IDS: "owner,other,different-user" });
+  const data = await r.json();
+  assert.deepEqual(data.jobs, []);
+  assert.equal(data.canSearch, false);
+  assert.equal(data.connections[0].state, "Not connected");
+});
+test("search without sources fails clearly, no fake successful run", async () => {
+  const d = db();
+  const r = await handleAPI(req("/runs", {}), { DB: d, FIRSTROLE_STAFF_IDS: "owner,other,different-user" });
+  assert.equal(r.status, 409);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM runs").get().n, 0);
+});
+test("CSRF origin rejected", async () => {
+  const r = req("/runs", {});
+  r.headers.set("origin", "https://attacker.test");
+  assert.equal((await handleAPI(r, { DB: db(), FIRSTROLE_STAFF_IDS: "owner,other,different-user" })).status, 403);
+});
+test("search creation is resumable and prevents a repeated active run", async () => {
+  const env = { FIRSTROLE_STAFF_IDS: "owner,other,different-user", DB: db(), BRAVE_SEARCH_API_KEY: "test-only" };
+  const a = await (await handleAPI(req("/runs", {}), env)).json();
+  const b = await (await handleAPI(req("/runs", {}), env)).json();
+  assert.equal(a.id, b.id);
+  assert.equal(env.DB.sql.prepare("SELECT COUNT(*) AS n FROM runs").get().n, 1);
+});
+test("another user cannot advance a search", async () => {
+  const env = { FIRSTROLE_STAFF_IDS: "owner,other,different-user", DB: db(), BRAVE_SEARCH_API_KEY: "test-only" };
+  const a = await (await handleAPI(req("/runs", {}), env)).json();
+  assert.equal(
+    (await handleAPI(req(`/runs/${a.id}/advance`, {}, "other"), env)).status,
+    404,
+  );
+});
+test("saved records are scoped to user and idempotent", async () => {
+  const d = db();
+  d.sql
+    .prepare("INSERT INTO jobs VALUES (?,?,?,?)")
+    .run(
+      "job",
+      "review",
+      Date.now(),
+      JSON.stringify({ id: "job", title: "Example", status: "review" }),
+    );
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (await handleAPI(req("/saved", { jobId: "job", saved: true }), { DB: d, FIRSTROLE_STAFF_IDS: "owner,other,different-user" }))
+        .status,
+      200,
+    );
+  const own = await (await handleAPI(req("/state"), { DB: d, FIRSTROLE_STAFF_IDS: "owner,other,different-user" })).json();
+  const other = await (
+    await handleAPI(req("/state", undefined, "other"), { DB: d, FIRSTROLE_STAFF_IDS: "owner,other,different-user" })
+  ).json();
+  assert.deepEqual(own.saved, ["job"]);
+  assert.deepEqual(other.saved, []);
+});
+test("unapproved search-index lead cannot be published", async () => {
+  const d = db();
+  d.sql
+    .prepare("INSERT INTO jobs VALUES (?,?,?,?)")
+    .run(
+      "lead",
+      "review",
+      Date.now(),
+      JSON.stringify({
+        id: "lead",
+        title: "Fresher job",
+        status: "review",
+        official: false,
+      }),
+    );
+  const r = await handleAPI(req("/jobs/lead/approve", { reviewed: true }), {
+    FIRSTROLE_STAFF_IDS: "owner,other,different-user",
+    DB: d,
+  });
+  assert.equal(r.status, 409);
+});
+test("Happenstance requires explicit request budget", async () => {
+  const r = await handleAPI(req("/referrals", { jobId: "any" }), {
+    FIRSTROLE_STAFF_IDS: "owner,other,different-user",
+    DB: db(),
+    HAPPENSTANCE_API_KEY: "test",
+  });
+  assert.equal(r.status, 409);
+});
+test("official discovery, independent recheck, staff approval and removal on source failure", async (t) => {
+  const d = db(),
+    c = {
+      company: "Test employer",
+      provider: "greenhouse",
+      board: "test-employer",
+      careerUrl: "https://employer.example/careers",
+    };
+  const env = { FIRSTROLE_STAFF_IDS: "owner,other,different-user", DB: d, COMPANY_SOURCES: JSON.stringify([c]) };
+  let closed = false;
+  const posting = {
+    id: 123,
+    title: "Java Developer",
+    location: { name: "Pune, India" },
+    absolute_url: "https://boards.greenhouse.io/test-employer/jobs/123",
+    content:
+      "Full-time. Freshers are welcome. No prior experience is required. Java SQL.",
+  };
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url === c.careerUrl)
+      return new Response(
+        '<a href="https://boards.greenhouse.io/test-employer">Careers</a><a href="mailto:careers@employer.example">Recruiting</a>',
+      );
+    if (closed) return new Response("Closed", { status: 404 });
+    if (url.includes("/jobs/123")) return Response.json(posting);
+    if (url.includes("/jobs?")) return Response.json({ jobs: [posting] });
+    throw Error("Unexpected source " + url);
+  });
+  const run = await (await handleAPI(req("/runs", {}), env)).json();
+  assert.equal(
+    (await handleAPI(req(`/runs/${run.id}/advance`, {}), env)).status,
+    200,
+  );
+  let state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.jobs.length, 0);
+  assert.equal(state.review.length, 1);
+  assert.equal(state.contacts[0].email, "careers@employer.example");
+  const id = encodeURIComponent(state.review[0].id);
+  const first = await (
+    await handleAPI(req(`/jobs/${id}/recheck`, {}), env)
+  ).json();
+  assert.equal(first.status, "review");
+  assert.equal(first.eligibleForApproval, true);
+  assert.ok(first.hash);
+  const approved = await (
+    await handleAPI(req(`/jobs/${id}/approve`, { reviewed: true }), env)
+  ).json();
+  assert.equal(approved.status, "verified");
+  state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.jobs.length, 1);
+  closed = true;
+  assert.equal(
+    (await handleAPI(req(`/jobs/${id}/recheck`, {}), env)).status,
+    409,
+  );
+  state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.jobs.length, 0);
+  assert.equal(state.review[0].active, false);
+});
+test("failed source is recorded as partial coverage, not a successful empty search", async (t) => {
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("Rate limited", { status: 429 }),
+  );
+  const env = { FIRSTROLE_STAFF_IDS: "owner,other,different-user", DB: db(), BRAVE_SEARCH_API_KEY: "test" };
+  const run = await (await handleAPI(req("/runs", {}), env)).json();
+  for (let i = 0; i < 4; i++)
+    await handleAPI(req(`/runs/${run.id}/advance`, {}), env);
+  const state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.runs[0].status, "partial");
+  assert.equal(state.runs[0].events.length, 4);
+  assert.ok(state.runs[0].events.every((e) => e.status === "error"));
+});
+test("Happenstance uses documented chat id, stays private and enforces budget", async (t) => {
+  const d = db(),
+    job = {
+      id: "verified",
+      title: "Python Developer",
+      company: "Test employer",
+      track: "Python Developer",
+      description:
+        "Full-time. Freshers are welcome. No prior experience is required.",
+      employment: "Full-time",
+      official: true,
+      sourceLinked: true,
+      independentCheck: true,
+      active: true,
+      checkedAt: Date.now(),
+      staffReviewed: true,
+      indiaEligible: true,
+      status: "verified",
+    };
+  d.sql
+    .prepare("INSERT INTO jobs VALUES (?,?,?,?)")
+    .run(job.id, "verified", job.checkedAt, JSON.stringify(job));
+  const env = {
+    FIRSTROLE_STAFF_IDS: "owner,other,different-user",
+    DB: d,
+    HAPPENSTANCE_API_KEY: "test-secret",
+    HAPPENSTANCE_DAILY_LIMIT: "1",
+  };
+  let posts = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.headers.Authorization, "Bearer test-secret");
+    if (String(url).endsWith("/v1/chat")) {
+      posts++;
+      return Response.json({
+        id: "chat-123",
+        turn_id: "turn-123",
+        status: "queued",
+        url: "https://happenstance.ai/chat",
+      });
+    }
+    if (String(url).includes("/turns/"))
+      return Response.json({ status: "completed" });
+    if (String(url).endsWith("/people"))
+      return Response.json({ people: [], has_more: false });
+    throw Error("Unexpected provider request");
+  });
+  const started = await (
+    await handleAPI(req("/referrals", { jobId: "verified" }), env)
+  ).json();
+  assert.equal(started.chatId, "chat-123");
+  assert.equal(
+    (
+      await handleAPI(
+        req(`/referrals/${started.id}`, undefined, "different-user"),
+        env,
+      )
+    ).status,
+    404,
+  );
+  const complete = await (
+    await handleAPI(req(`/referrals/${started.id}`), env)
+  ).json();
+  assert.equal(complete.status, "completed");
+  assert.deepEqual(complete.people.people, []);
+  assert.equal(
+    (await handleAPI(req("/referrals", { jobId: "verified" }), env)).status,
+    429,
+  );
+  assert.equal(posts, 1);
+});
+
+test("staff access uses an explicit Site identity allowlist and fails closed", () => {
+  assert.equal(isStaff(req("/state"), {}), false);
+  assert.equal(isStaff(req("/state"), { FIRSTROLE_STAFF_IDS: "different" }), false);
+  assert.equal(isStaff(req("/state"), { FIRSTROLE_STAFF_IDS: "owner" }), true);
+  const emailRequest = req("/state", undefined, "student-id");
+  emailRequest.headers.set("oai-authenticated-user-email", "Staff@Example.com");
+  assert.equal(isStaff(emailRequest, { FIRSTROLE_STAFF_EMAILS: "staff@example.com" }), true);
+  emailRequest.headers.delete("oai-authenticated-user-id");
+  assert.equal(isStaff(emailRequest, { FIRSTROLE_STAFF_EMAILS: "staff@example.com" }), false);
+});
+
+test("a student cannot invoke external searches, reviews, or Happenstance", async () => {
+  const env = { DB: db(), FIRSTROLE_STAFF_IDS: "owner", BRAVE_SEARCH_API_KEY: "test" };
+  for (const path of ["/runs", "/runs/another-run/advance", "/jobs/lead/recheck", "/jobs/lead/approve", "/referrals"])
+    assert.equal((await handleAPI(req(path, {}, "student"), env)).status, 403);
+  assert.equal((await handleAPI(req("/referrals/id", undefined, "student"), env)).status, 403);
+  assert.equal(env.DB.sql.prepare("SELECT COUNT(*) AS n FROM runs").get().n, 0);
+});
+
+test("student state exposes only verified jobs and hides operational records", async () => {
+  const d = db();
+  const verified = { id: "verified", title: "Python Developer", company: "Example", track: "Python Developer",
+    description: "Full-time. Freshers are welcome. No prior experience is required.", employment: "Full-time",
+    official: true, sourceLinked: true, independentCheck: true, active: true, checkedAt: Date.now(),
+    staffReviewed: true, indiaEligible: true, status: "verified" };
+  for (const job of [verified, { id: "secret-review", title: "Unverified lead", status: "review", checkedAt: Date.now() }])
+    d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", BRAVE_SEARCH_API_KEY: "test" };
+  const data = await (await handleAPI(req("/state", undefined, "student"), env)).json();
+  assert.equal(data.user.role, "student");
+  assert.deepEqual(data.jobs.map((job) => job.id), ["verified"]);
+  for (const key of ["review", "runs", "referrals", "connections"]) assert.deepEqual(data[key], []);
+  assert.equal(data.canSearch, false);
+  assert.equal((await handleAPI(req("/saved", { jobId: "secret-review", saved: true }, "student"), env)).status, 409);
+  assert.equal((await handleAPI(req("/saved", { jobId: "verified", saved: true }, "student"), env)).status, 200);
+});
+
+test("student profile preferences persist under the signed-in identity", async () => {
+  const env = { DB: db(), FIRSTROLE_STAFF_IDS: "owner" };
+  const preferences = { track: "Data Analyst", location: " Pune ", remote: true };
+  const saved = await handleAPI(req("/profile", preferences, "student"), env);
+  assert.equal(saved.status, 200);
+  const profile = await (await handleAPI(req("/profile", undefined, "student"), env)).json();
+  assert.deepEqual(profile, { ...preferences, location: "Pune" });
+  const state = await (await handleAPI(req("/state", undefined, "student"), env)).json();
+  assert.deepEqual(state.preferences, profile);
+  const other = await (await handleAPI(req("/profile", undefined, "other-student"), env)).json();
+  assert.deepEqual(other, { track: null, location: "", remote: false });
+  assert.equal((await handleAPI(req("/preferences", { ...preferences, track: "Unknown role" }, "student"), env)).status, 400);
+});
+
+test("background search is idempotent within a window and scans again four hours later", async (t) => {
+  const d = db();
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", COMPANY_SOURCES: JSON.stringify([{ company: "Example",
+    provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" }]) };
+  let reads = 0;
+  let now = Date.parse("2026-11-15T02:29:59Z"); // 07:59:59 in India.
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (url) => {
+    reads++;
+    return String(url).includes("/careers")
+      ? new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>')
+      : Response.json({ jobs: [] });
+  });
+  const result = await (await advanceDaily(env)).json();
+  assert.equal(result.status, "completed");
+  assert.equal(result.id, "daily:2026-11-15T04");
+  assert.equal(result.day, "2026-11-15");
+  const repeated = await (await advanceDaily(env)).json();
+  assert.equal(repeated.id, result.id);
+  assert.equal(repeated.status, "completed");
+  assert.equal(reads, 2);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM runs").get().n, 1);
+  const state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.runs[0].id, result.id);
+  now += 1000;
+  const next = await (await advanceDaily(env)).json();
+  assert.equal(next.status, "completed");
+  assert.equal(next.id, "daily:2026-11-15T08");
+  assert.equal(reads, 4);
+});
+
+test("daily search respects an existing task lease", async () => {
+  const d = db(), now = Date.now();
+  const id = "daily:" + new Date(now + 330 * 60000).toISOString().slice(0, 10);
+  d.sql.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)").run(id, "__firstrole_daily__", "running", now, now,
+    now + 90000, 0, JSON.stringify({ id, tasks: [{ type: "company", company: {} }], events: [], total: 1 }));
+  const result = await (await advanceDaily({ DB: d })).json();
+  assert.equal(result.busy, true);
+  assert.equal(d.sql.prepare("SELECT step FROM runs WHERE id=?").get(id).step, 0);
+});
+
+test("scheduled rate limit persists a delayed retry and resumes without duplicating a run", async (t) => {
+  const d = db();
+  let now = Date.parse("2026-11-15T02:40:00Z");
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    calls++;
+    if (calls === 1) return new Response("Limited", {status: 429, headers: {"Retry-After": "15"}});
+    return String(url).includes("/careers")
+      ? new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>')
+      : Response.json({ jobs: [] });
+  });
+  const env = { DB: d, COMPANY_SOURCES: JSON.stringify([{ company: "Example",
+    provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" }]) };
+  const failed = await (await advanceDaily(env)).json();
+  assert.equal(failed.event.status, "retrying");
+  const deferred = await (await advanceDaily(env)).json();
+  assert.equal(deferred.nextAttemptAt, now + 15_000);
+  assert.equal(calls, 1);
+  now += 15_001;
+  const recovered = await (await advanceDaily(env)).json();
+  assert.equal(recovered.status, "completed");
+  assert.equal(recovered.id, failed.id);
+  assert.equal(calls, 3);
+});
+
+test("two portal leads map to one exact official vacancy and preserve both sources", async (t) => {
+  const d = db();
+  const company = {
+    company: "Example Employer",
+    provider: "official-html",
+    postingPath: "/careers/",
+    careerUrl: "https://employer.example/careers",
+  };
+  const detail = "https://employer.example/careers/data-analyst";
+  const posting = {
+    "@type": "JobPosting", title: "Data Analyst", hiringOrganization: { name: company.company },
+    description: "Freshers are welcome.", employmentType: "FULL_TIME",
+    jobLocation: { address: { addressCountry: "IN", addressLocality: "Pune" } },
+  };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === company.careerUrl) return new Response(`<a href="${detail}">Apply</a>`);
+    assert.equal(url, detail);
+    return new Response(`<script type="application/ld+json">${JSON.stringify(posting)}</script>`);
+  });
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", COMPANY_SOURCES: JSON.stringify([company]) };
+  const lead = { company: company.company, title: posting.title, location: "Pune, India" };
+  const response = await handleAPI(req("/leads/import", { leads: [
+    { ...lead, url: "https://www.linkedin.com/jobs/view/123/?utm_source=test" },
+    { ...lead, url: "https://www.naukri.com/job-listings-example-123" },
+  ] }), env);
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.equal(results.length, 2);
+  assert.equal(results[0].id, results[1].id);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM jobs").get().n, 1);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM job_sources").get().n, 3);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM job_decisions").get().n, 1);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM job_sources WHERE source_url LIKE '%utm_%'").get().n, 0);
+});
+
+test("daily recheck preserves unchanged approval and quarantines a changed posting", async (t) => {
+  const d = db();
+  const company = { company: "Example", provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" };
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", COMPANY_SOURCES: JSON.stringify([company]) };
+  let description = "Full-time. Freshers are welcome. No prior experience is required. Java SQL.";
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.includes("/careers")) return new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>');
+    const posting = { id: 123, title: "Java Developer", content: description, location: { name: "Pune, India" },
+      absolute_url: "https://boards.greenhouse.io/example/jobs/123" };
+    return Response.json(url.includes("/jobs/123") ? posting : { jobs: [posting] });
+  });
+  const run = await (await handleAPI(req("/runs", {}), env)).json();
+  await handleAPI(req(`/runs/${run.id}/advance`, {}), env);
+  const state = await (await handleAPI(req("/state"), env)).json();
+  const jobId = state.review[0].id;
+  await handleAPI(req(`/jobs/${encodeURIComponent(jobId)}/recheck`, {}), env);
+  assert.equal((await (await handleAPI(req(`/jobs/${encodeURIComponent(jobId)}/approve`, { reviewed: true }), env)).json()).status, "verified");
+  const refreshed = await (await advanceDaily(env)).json();
+  assert.equal(refreshed.event.status, "complete");
+  assert.equal(JSON.parse(d.sql.prepare("SELECT payload FROM jobs WHERE id=?").get(jobId).payload).status, "verified");
+  await advanceDaily(env); // Finish discovery for this day.
+  d.sql.prepare("DELETE FROM runs WHERE owner=?").run("__firstrole_daily__"); // Start a fresh test run after source changes.
+  description += " Must have 2 years of professional experience.";
+  const changed = await (await advanceDaily(env)).json();
+  assert.equal(changed.event.status, "complete");
+  const stored = JSON.parse(d.sql.prepare("SELECT payload FROM jobs WHERE id=?").get(jobId).payload);
+  assert.equal(stored.status, "review");
+  assert.equal(stored.staffReviewed, false);
+});
+
+test("finishing yesterday's interrupted run still requests today's search", async (t) => {
+  const d = db(), now = Date.now();
+  const day = new Date(now + 330 * 60000 - 86400000).toISOString().slice(0, 10);
+  const source = { company: "Example", provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" };
+  const id = "daily:" + day;
+  d.sql.prepare("INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)").run(id, "__firstrole_daily__", "running", now - 86400000,
+    now - 86400000, 0, 0, JSON.stringify({ id, tasks: [{ type: "company", company: source, label: "Example" }], events: [], total: 1 }));
+  t.mock.method(globalThis, "fetch", async (url) => String(url).includes("/careers")
+    ? new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>')
+    : Response.json({ jobs: [] }));
+  const env = { DB: d, COMPANY_SOURCES: JSON.stringify([source]) };
+  const resumed = await (await advanceDaily(env)).json();
+  assert.equal(resumed.status, "running");
+  assert.equal(resumed.resumeToday, true);
+  const today = await (await advanceDaily(env)).json();
+  assert.equal(today.status, "completed");
+  assert.notEqual(today.id, id);
+});

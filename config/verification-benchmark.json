@@ -1,0 +1,41 @@
+[
+  {
+    "company": "Associative",
+    "track": "Java Developer",
+    "id": "https://associative.in/java-developer-fresher/",
+    "expected": "eligible",
+    "postedDate": "2026-11-17",
+    "closingDate": "2026-12-31"
+  },
+  {
+    "company": "Associative",
+    "track": "Python Developer",
+    "id": "https://associative.in/python-developer-fresher/",
+    "expected": "eligible",
+    "closingDate": "2026-11-30"
+  },
+  {
+    "company": "V4C.ai",
+    "track": "Data Science",
+    "id": "5ECD7A5EAB",
+    "expected": "eligible"
+  },
+  {
+    "company": "MHTECHIN",
+    "track": "Data Analyst",
+    "id": "https://careers.mhtechin.com/index.php/jobs/data-analyst-off-campus-hiring-2025/",
+    "expected": "eligible"
+  },
+  {
+    "company": "Vatsal Technosoft Pvt. Ltd.",
+    "track": "Python Developer",
+    "id": "https://recruit.vatsaltechnosoft.com/jobs/python-freshers",
+    "expected": "held"
+  },
+  {
+    "company": "MHTECHIN",
+    "track": "Python Developer",
+    "id": "https://careers.mhtechin.com/index.php/jobs/python-developer/",
+    "expected": "held"
+  }
+]

@@ -1,0 +1,89 @@
+[
+  {
+    "company": "Razorpay",
+    "careerUrl": "https://razorpay.com/careers/",
+    "provider": "greenhouse",
+    "board": "razorpaysoftwareprivatelimited"
+  },
+  {
+    "company": "Instawork",
+    "careerUrl": "https://www.instawork.com/careers",
+    "provider": "greenhouse",
+    "board": "instawork"
+  },
+  {
+    "company": "V4C.ai",
+    "careerUrl": "https://www.v4c.ai/careers",
+    "provider": "workable",
+    "board": "v4c"
+  },
+  {
+    "company": "MHTECHIN",
+    "careerUrl": "https://careers.mhtechin.com/",
+    "provider": "official-html",
+    "postingPath": "/index.php/jobs/",
+    "organizationName": "Careers | MHTECHIN"
+  },
+  {
+    "company": "Vatsal Technosoft Pvt. Ltd.",
+    "careerUrl": "https://recruit.vatsaltechnosoft.com/jobs",
+    "provider": "official-html",
+    "postingPath": "/jobs/"
+  },
+  {
+    "company": "Associative",
+    "careerUrl": "https://associative.in/career/",
+    "provider": "official-html",
+    "postingPath": "/",
+    "postingSuffix": "-fresher",
+    "trailingSlash": true,
+    "recruitingEmail": "info@associative.in"
+  },
+  {
+    "company": "Visdum",
+    "careerUrl": "https://www.visdum.com/careers",
+    "provider": "official-html"
+  },
+  {
+    "company": "Aera Technology",
+    "careerUrl": "https://www.aeratechnology.com/careers/",
+    "provider": "lever",
+    "board": "aeratechnology"
+  },
+  {
+    "company": "Liveon Biolabs Pvt. Ltd.",
+    "careerUrl": "https://liveonbiolabs.com/careers/",
+    "provider": "official-html"
+  },
+  {
+    "company": "Clovity",
+    "careerUrl": "https://www.clovity.com/careers",
+    "provider": "official-html"
+  },
+  {
+    "company": "Behind Force Tech Solution",
+    "careerUrl": "https://www.behindforcesolution.com/",
+    "provider": "official-html",
+    "recruitingEmail": "career@behindforcesolution.com"
+  },
+  {
+    "company": "ConceptServe Technologies",
+    "careerUrl": "https://conceptserve.com/careers",
+    "provider": "official-html",
+    "recruitingEmail": "hr@conceptserve.com"
+  },
+  {
+    "company": "Picoids Technology and Consulting",
+    "careerUrl": "https://picoids.com/careers",
+    "provider": "official-html",
+    "postingPath": "/careers/",
+    "organizationName": "Picoids Technology and Consulting"
+  },
+  {
+    "company": "SphinxHire",
+    "careerUrl": "https://ats.sphinxhireai.com/careers/sphinxhire",
+    "provider": "official-html",
+    "postingPath": "/careers/sphinxhire/jobs/",
+    "organizationName": "SphinxHire"
+  }
+]

@@ -1,0 +1,79 @@
+import { sql } from "drizzle-orm";
+import {
+  sqliteTable,
+  text,
+  integer,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
+export const runs = sqliteTable(
+  "runs",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    status: text("status").notNull(),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    leaseUntil: integer("lease_until").notNull().default(0),
+    step: integer("step").notNull().default(0),
+    payload: text("payload").notNull(),
+  },
+  (table) => [
+    uniqueIndex("one_active_run_per_owner")
+      .on(table.owner)
+      .where(sql`${table.status} = 'running'`),
+    index("runs_owner_created").on(table.owner, table.createdAt),
+  ],
+);
+export const jobs = sqliteTable(
+  "jobs",
+  {
+    id: text("id").primaryKey(),
+    status: text("status").notNull(),
+    checkedAt: integer("checked_at").notNull(),
+    payload: text("payload").notNull(),
+  },
+  (table) => [index("jobs_status_checked").on(table.status, table.checkedAt)],
+);
+export const jobSources = sqliteTable("job_sources", {
+  id: text("id").primaryKey(),
+  jobId: text("job_id").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  sourceKind: text("source_kind").notNull(),
+  firstSeenAt: integer("first_seen_at").notNull(),
+  lastSeenAt: integer("last_seen_at").notNull(),
+}, (table) => [index("job_sources_job").on(table.jobId)]);
+export const jobDecisions = sqliteTable("job_decisions", {
+  id: integer("id").primaryKey(),
+  jobId: text("job_id").notNull(),
+  status: text("status").notNull(),
+  evidenceHash: text("evidence_hash"),
+  reason: text("reason"),
+  reviewer: text("reviewer"),
+  checkedAt: integer("checked_at").notNull(),
+}, (table) => [index("job_decisions_job_checked").on(table.jobId, table.checkedAt)]);
+export const saved = sqliteTable(
+  "saved",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    jobId: text("job_id").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("saved_owner").on(table.owner)],
+);
+export const referrals = sqliteTable("referrals", {
+  id: text("id").primaryKey(),
+  owner: text("owner").notNull(),
+  createdAt: integer("created_at").notNull(),
+  payload: text("payload").notNull(),
+});
+export const contacts = sqliteTable("contacts", {
+  id: text("id").primaryKey(),
+  payload: text("payload").notNull(),
+});
+export const preferences = sqliteTable("preferences", {
+  owner: text("owner").primaryKey(),
+  payload: text("payload").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

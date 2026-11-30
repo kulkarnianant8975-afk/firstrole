@@ -1,0 +1,130 @@
+# FirstRole
+
+A React website for the Parbhani institute’s fresher placement workflow, covering Java Developer, Python Developer, Data Science and Data Analyst roles.
+
+## Current local delivery — 15 November 2026
+
+Implemented: responsive dashboard, role/skill/location filtering, evidence drawer, saved jobs, CSV export, staff review, company-contact sources, search progress, server persistence, source adapters and a Happenstance API integration. Demo records are fictional and never enter the live database. No real candidates, employers or introductions have been fabricated.
+
+The latest local build has a real-data student feed, ChatGPT sign-in for hosted use, saved role/city/remote preferences and server-enforced staff permissions. Staff-only source configuration and search actions stay out of the student view. The hosted website still runs an earlier version because repository publishing access is currently unavailable and the user asked to continue locally.
+
+A browser-free runner uses the shared database and checkpoints every four hours in India time. A local scheduled runner can check direct employer sources at regular intervals while this computer is available. Hosted unattended scheduling requires deployment and verification of the staff MCP tool. The hosted updater is implemented at `/mcp` but has not been deployed or exercised through a hosted connection.
+
+Two employer sources are configured in `config/company-sources.json`: Razorpay and Instawork. On 15 November, both official feeds were fetched successfully. Razorpay returned zero relevant leads. Instawork returned one experienced lead, Senior Software Engineer - E3, which was excluded. The verified student feed contains zero openings. LinkedIn/Naukri alert imports, broad automatic employer resolution and Happenstance access are still pending.
+
+## Run locally
+
+For the website and continuous employer worker together, run `npm run local:engine`
+and open http://127.0.0.1:8791. Keep that process and computer running. Both
+processes use the same `.local/preview.sqlite` database. Ctrl+C stops both;
+an unexpected process exit stops the pair instead of leaving a misleading partial service.
+Run `npm run build` first if the frontend build is missing or has changed.
+This starts direct employer collection. LinkedIn/Naukri mailbox and indexed-web
+discovery still require the connected Codex automation; they are not standalone
+background integrations in this application. Hosting and an always-on supervisor
+are still needed for operation independent of this computer.
+
+Node.js 24 or newer is required (the local database adapter uses built-in `node:sqlite`).
+
+```sh
+npm ci
+npm run build
+npm test
+npm run preview
+```
+
+Open the Local URL printed by the server, normally http://127.0.0.1:8790. This loopback preview uses a local administrator identity; do not expose this development server publicly. The generated Worker uses Sites authentication headers and requires signed-in identity for API access.
+
+Run the background worker with `npm run jobs:run`. It resumes an interrupted search, then starts the current four-hour window if it has not run yet. Repeated calls in the same window reuse its result. The local preview and runner use public employer sources from `config/company-sources.json` when COMPANY_SOURCES is absent.
+
+For frontend editing, keep `npm run preview` running on port 8790 and run `npm run dev` in another terminal. Vite proxies `/api` to the preview server. Production and local databases are separate. Local records live in ignored `.local/preview.sqlite`.
+
+To configure local server secrets, create an untracked `.env` from `.env.example`, then start `node --env-file=.env scripts/preview.mjs`. In hosted environments use native server secret settings. Never use `VITE_` variables for credentials.
+
+## Connect discovery
+
+- `BRAVE_SEARCH_API_KEY`: administrator-owned backend credential for indexed discovery across the four tracks. Students never provide or configure this credential. Without it, the collector records web discovery as an unavailable source and marks coverage partial instead of implying an India-wide search ran. Search results are leads, not verified vacancies; this provider does not authenticate to LinkedIn or Naukri and cannot guarantee complete index coverage.
+- `COMPANY_SOURCES`: administrator-approved JSON registry, with up to 100 configured sources. Current adapters include Greenhouse, Lever, Workable and employer career pages with structured `JobPosting` data.
+
+```json
+[
+  {
+    "company": "Actual employer name",
+    "careerUrl": "https://actual-employer-domain/careers",
+    "provider": "greenhouse",
+    "board": "actual-board-id"
+  }
+]
+```
+
+Use a real employer-controlled careers URL and its exact linked ATS board. The server rejects sources without the matching link. URLs are restricted to administrator configuration; redirects are not followed. Employers using scripts to generate career links or unsupported ATS systems need a maintained adapter. Lever currently checks the first 100 public postings, so its board coverage is partial.
+
+Each indexed-search request asks for up to 20 results. Portal searches rotate through result pages across four-hour collection windows, while role and region queries rotate to spread coverage. Search indexes are incomplete, and portal pages blocked by their owners remain unavailable; the collector must report those gaps rather than treating a low result count as proof that no jobs exist.
+
+Search-index leads require an approved employer mapping and a subsequent official-board search; the initial release does not automatically resolve every company from a web snippet. Where a result title clearly names an employer and location, those fields are extracted to make review actionable, but they remain unverified labels. Official jobs are deduplicated by provider, board and requisition ID.
+
+## Review and publication
+
+1. Run a live search. Each source task saves progress and reports success or error.
+2. Open Verification review and inspect the complete official requirements.
+3. Recheck the official source. The server verifies employer-to-board ownership, fetches the exact requisition twice and hashes its title, description, location, employment and application URL.
+4. Confirm staff review and request publication. The source is fetched again. Changed or ambiguous evidence stays in review; approving never overrides the strict rules.
+5. Only active, explicitly fresher, full-time roles eligible in India can appear in the live feed. Evidence older than 24 hours is suppressed server-side. Recheck to republish.
+
+Mixed ranges such as 0–1 and 0–2 years, positive experience requirements, unclear geography, unknown full-time status, senior titles and internships do not publish. Regex checks are conservative safeguards and are not a substitute for the required human review. A vacancy can close after verification.
+
+## Happenstance
+
+Set `HAPPENSTANCE_API_KEY` and `HAPPENSTANCE_DAILY_LIMIT` (0 disables paid calls; maximum 20 requests per rolling 24 hours). The limit counts requests, not credits or currency; provider turns have variable cost. Budget slots are reserved atomically before requesting a chat. Uncertain paid calls are not automatically retried. Use a verified job’s Find a referral button, then refresh its research status.
+
+The API uses POST `/v1/chat`, GET `/v1/chat/{chat_id}/turns/{turn_id}` and GET `/v1/chat/{chat_id}/people`. The create response uses `id` for the chat ID. Results are scoped to the requesting workspace identity. Displayed profiles, direct-connection status and possible introduction paths come from provider evidence; no messages or applications are sent. The first result page is shown with a notice if more results exist.
+
+Public recruiting emails are saved only from explicit mailto links on the configured official careers page. The app does not guess addresses or promise email deliverability. Company leads do not imply a current vacancy.
+
+## System design
+
+React/Vite handles the interface. A small Worker API returns stored state without waiting for external discovery. D1 persists runs, leases, checkpoints, jobs, contacts, saved jobs and referral searches. Jobs, saved records and active runs have deterministic or unique database keys. Source calls have bounded timeouts and response sizes; credentialed calls reject redirects. Mutations check identity and same-origin requests. The private Site is the staff access boundary.
+
+A manual search creates a durable run and returns immediately. The browser advances one source task per request. Leases prevent simultaneous execution, and failed sources leave a visible partial result. The daily runner advances tasks without a browser. Local scheduled execution is configured in the Codex app. Hosted MCP execution is prepared but still requires deployment and a connected staff account. Failed sources record partial coverage. Automatic retry/backoff and more ATS adapters remain subsequent work.
+
+Job evidence and contact enrichment are separate: a referral failure never changes job eligibility. No confidence percentages, salaries, qualifications or relationship paths are invented.
+
+## Build and deployment
+
+`npm run build` emits React assets in `dist/client` and a standalone Worker ESM at `dist/server/index.js`. Assets and locally installed fonts are served by the Worker. Hosting-specific project identifiers and bindings are intentionally excluded from this public source snapshot. Configure these values in your hosting provider. `drizzle/` contains generated, schema-only migrations. Generate subsequent migrations with `npm run db:generate`; do not modify applied migrations.
+
+Set FIRSTROLE_STAFF_IDS or FIRSTROLE_STAFF_EMAILS in hosted server settings before staff use. All other authenticated identities receive student access. Local preview injects a loopback-only administrator identity.
+
+Create and configure a separate hosting project for deployment. Do not commit project identifiers or credentials. Server secrets must be configured through the hosting provider, not stored in this repository.
+
+## Validation and limits
+
+The automated suite covers the strict gate, freshness, account isolation, CSRF checks, idempotent active runs and saves, discovery/recheck/approval, removing a job after source failure, partial coverage, Happenstance contracts/request budgets and every built Worker asset. Provider tests use mocked fixtures; no live paid API calls have been made. Browser interaction and mobile visual QA could not be performed because local browser use is disabled in Work settings.
+
+Before student use, connect actual sources, audit a human-labelled sample spanning all four tracks, verify hosted identity/storage behavior, test the interface in a browser and measure false inclusions. There is no claim of perfect accuracy or all-platform coverage.
+
+Provider documentation: [Brave](https://api-dashboard.search.brave.com/app/documentation/web-search/get-started), [Greenhouse](https://developers.greenhouse.io/job-board.html), [Lever](https://github.com/lever/postings-api), [Happenstance](https://developer.happenstance.ai/openapi.json).
+
+## Latest checks
+
+52 automated tests passed after the local changes, including staff/student authorization, preference isolation, India-day idempotency, leases, changed-source quarantine, source proof, email hints, dates and MCP denial for nonstaff callers. Production build passed. Live data was read back through the local API. Visual/browser QA remains unavailable because local browser use is disabled in Work settings.
+
+## Indexed job leads and official matching
+
+The local daily automation now searches the four roles on publicly indexed LinkedIn/Naukri content and employer pages using its available web-search tool, then submits discovered leads to `npm run jobs:ingest -- .local/discovered-leads.json`. No student provides a key or launches external searches. A discovered lead includes company, title, source URL, location, snippet and an exact officialUrl when found. The importer independently checks approved ATS mappings or employer-owned JobPosting structured data and rechecks the exact source. Unmatched employers, missing official jobs and source failures stay in review. Generic employer sources are approved in config/company-sources.json using provider official-html. Approved employer career indexes with a `postingPath` are also scanned directly for same-origin role links and employer-matched JobPosting data during each scheduled run. Listings removed from the official index fail their recheck. Sources without a configured job path still use indexed discovery and exact-vacancy rechecks. Public recruiting mailto links are saved as company contacts even when no exact job can be verified.
+
+This local automation uses Codex's web-search execution and requires the computer/app and eligible model usage to be available. Standalone hosted broad discovery still requires supported server search or alert access. Naukri direct access was blocked during the latest live test. No completeness claim is made for indexed search coverage.
+
+## Gmail alert intake tested on 15 November
+
+The Gmail connector was confirmed for the intended personal account. Five real alert messages were read and sanitized locally, producing 44 unique links (13 LinkedIn and 31 Naukri). The email importer stored 35 excluded candidates and nine held leads. Zero were verified for student publication. Email query tokens, unsubscribe links and tracking pixels were stripped before the local intake file was written. Raw mailbox content and .local files are excluded from source packages.
+
+`npm run jobs:email-import -- .local/job-alerts.json` parses sanitized `{id,from,subject,text,html}` alert records into `.local/email-leads.json`. `npm run jobs:ingest -- .local/email-leads.json` stores and verifies those leads. The local Codex daily automation now reads the authorized Gmail alert messages and invokes these steps. The application server itself still has no standalone Gmail OAuth polling integration. This currently depends on connected Codex tools and local execution. The latest suite has 60 passing tests. Hosted publication remains pending.
+
+## Blueprint pilot
+
+- Run `npm run jobs:worker` under a process supervisor on an always-on machine for the standalone employer worker. It checks for due work hourly in India time, reuses the persistent four-hour checkpoint, and wakes when a transient source retry becomes due. Set `FIRSTROLE_DB_PATH` to a persistent SQLite volume for that runner. Use the Sites MCP writer for a hosted Sites database instead of pointing a separate SQLite process at it.
+- Run `npm run jobs:benchmark` to recheck the live acceptance cases for Java, Python, Data Science and Data Analyst. A failure can mean the employer updated or removed the listing. Review the evidence and update the benchmark only after confirming the new state.
+- For LinkedIn and Naukri, use permitted alert intake, partner feeds where available, or licensed index search with a backend credential. No student configuration is required. If `BRAVE_SEARCH_API_KEY` is present, scheduled runs rotate targeted portal and regional queries across all four tracks. Fresh alert intake requires a connected authorized provider. The local JSON importer also accepts authorized exports.
+- Agent activity shows counts by track. Every review outcome is tracked in `job_decisions`. Source URLs are associated with their canonical vacancy in `job_sources`. A changed listing needs fresh evidence and approval. Rate limits and transient source failures trigger bounded scheduled retries, while old evidence expires after 24 hours.
+- Approved employers can appear in Company contacts even without a verified vacancy. For connected Happenstance deployments, staff can start referral research from the company profile or a verified job. The site does not contact anyone.
