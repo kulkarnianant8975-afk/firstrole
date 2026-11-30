@@ -13,8 +13,15 @@ services:
       FIRSTROLE_STAFF_EMAILS: ""
     ports:
       - "127.0.0.1:8790:8790"
+    networks:
+      - proxy
     volumes:
       - firstrole-data:/data
 
 volumes:
   firstrole-data:
+
+networks:
+  proxy:
+    name: pdma-crm_default
+    external: true

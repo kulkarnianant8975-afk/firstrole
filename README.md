@@ -6,7 +6,7 @@ A React website for the Parbhani institute’s fresher placement workflow, cover
 
 Implemented: responsive dashboard, role/skill/location filtering, evidence drawer, saved jobs, CSV export, staff review, company-contact sources, search progress, server persistence, source adapters and a Happenstance API integration. Demo records are fictional and never enter the live database. No real candidates, employers or introductions have been fabricated.
 
-The latest build has a real-data student feed, saved role/city/remote preferences and server-enforced staff permissions. Staff-only source configuration and search actions stay out of the student view. A private Hostinger preview is deployed from this repository on VPS loopback port 8790; reach it using the SSH tunnel instructions below. It is not publicly routed and does not yet provide individual student accounts.
+The latest build has a real-data student feed, saved role/city/remote preferences and server-enforced staff permissions. Staff-only source configuration and search actions stay out of the student view. The Hostinger deployment is served over HTTPS at `https://firstrole.pioneersdma.in` through the existing VPS proxy. It does not yet provide individual student accounts; student preferences are shared in this preview.
 
 A browser-free runner uses the shared database and checkpoints every four hours in India time. The Codex app has an active local automation named **FirstRole daily job checks**, scheduled at **00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 Asia/Kolkata**. Local execution requires this computer and Codex's local execution environment to be available. Hosted unattended scheduling is pending publication and verification of the staff MCP tool. The hosted updater is implemented at `/mcp` but has not been deployed or exercised through a hosted connection.
 
@@ -91,9 +91,9 @@ Job evidence and contact enrichment are separate: a referral failure never chang
 
 ## Build and deployment
 
-### Private Hostinger VPS preview
+### Hostinger VPS deployment
 
-The repository includes a Docker Compose deployment for a private preview on a Hostinger VPS. It binds the service to the VPS loopback interface at port 8790 and stores SQLite data in the persistent `firstrole-data` volume. It does not change DNS, open firewall ports, or configure HTTPS. The preview uses a shared local identity and is not ready for public student accounts; add real per-student authentication before exposing it publicly.
+The repository includes a Docker Compose deployment for a Hostinger VPS. It binds the service to the VPS loopback interface at port 8790 and stores SQLite data in the persistent `firstrole-data` volume. The existing Caddy proxy serves it over HTTPS. The preview uses a shared identity, not individual student accounts; saved preferences are therefore shared.
 
 On the VPS, from `/opt/firstrole`, start it with:
 
@@ -102,7 +102,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-To view it from your computer without making it public, open an SSH tunnel:
+To view it privately from your computer, open an SSH tunnel:
 
 ```sh
 ssh -L 8790:127.0.0.1:8790 root@YOUR_VPS_IP
