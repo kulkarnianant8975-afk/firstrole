@@ -112,7 +112,7 @@ Then visit `http://127.0.0.1:8790`. Keep the SSH session open while using the pr
 
 `npm run build` emits React assets in `dist/client` and a standalone Worker ESM at `dist/server/index.js`. Assets and locally installed fonts are served by the Worker. `drizzle/` contains generated, schema-only migrations. Generate subsequent migrations with `npm run db:generate`; do not modify applied migrations.
 
-For VPS use, configure `FIRSTROLE_STAFF_IDS` or `FIRSTROLE_STAFF_EMAILS` through the server's private environment file only if staff features are required. Never commit provider keys or server secrets. All other identities receive student access. The current local preview uses a shared identity, so keep it on loopback until per-student authentication is implemented.
+For VPS use, configure `FIRSTROLE_STAFF_IDS` or `FIRSTROLE_STAFF_EMAILS` through the server's private environment file only if staff features are required. Never commit provider keys or server secrets. All other identities receive student access. The current public preview uses one shared identity and shared preferences; do not enter private student information. Add per-student authentication before collecting student profiles or application data.
 
 ## Validation and limits
 
