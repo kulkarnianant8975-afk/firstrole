@@ -8,7 +8,7 @@ Implemented: responsive dashboard, role/skill/location filtering, evidence drawe
 
 The latest local build has a real-data student feed, ChatGPT sign-in for hosted use, saved role/city/remote preferences and server-enforced staff permissions. Staff-only source configuration and search actions stay out of the student view. The hosted website still runs an earlier version because repository publishing access is currently unavailable and the user asked to continue locally.
 
-A browser-free runner uses the shared database and checkpoints every four hours in India time. A local scheduled runner can check direct employer sources at regular intervals while this computer is available. Hosted unattended scheduling requires deployment and verification of the staff MCP tool. The hosted updater is implemented at `/mcp` but has not been deployed or exercised through a hosted connection.
+A browser-free runner uses the shared database and checkpoints every four hours in India time. The Codex app has an active local automation named **FirstRole daily job checks**, scheduled at **00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 Asia/Kolkata**. Local execution requires this computer and Codex's local execution environment to be available. Hosted unattended scheduling is pending publication and verification of the staff MCP tool. The hosted updater is implemented at `/mcp` but has not been deployed or exercised through a hosted connection.
 
 Two employer sources are configured in `config/company-sources.json`: Razorpay and Instawork. On 15 November, both official feeds were fetched successfully. Razorpay returned zero relevant leads. Instawork returned one experienced lead, Senior Software Engineer - E3, which was excluded. The verified student feed contains zero openings. LinkedIn/Naukri alert imports, broad automatic employer resolution and Happenstance access are still pending.
 
@@ -91,11 +91,28 @@ Job evidence and contact enrichment are separate: a referral failure never chang
 
 ## Build and deployment
 
-`npm run build` emits React assets in `dist/client` and a standalone Worker ESM at `dist/server/index.js`. Assets and locally installed fonts are served by the Worker. Hosting-specific project identifiers and bindings are intentionally excluded from this public source snapshot. Configure these values in your hosting provider. `drizzle/` contains generated, schema-only migrations. Generate subsequent migrations with `npm run db:generate`; do not modify applied migrations.
+### Private Hostinger VPS preview
 
-Set FIRSTROLE_STAFF_IDS or FIRSTROLE_STAFF_EMAILS in hosted server settings before staff use. All other authenticated identities receive student access. Local preview injects a loopback-only administrator identity.
+The repository includes a Docker Compose deployment for a private preview on a Hostinger VPS. It binds the service to the VPS loopback interface at port 8790 and stores SQLite data in the persistent `firstrole-data` volume. It does not change DNS, open firewall ports, or configure HTTPS. The preview uses a shared local identity and is not ready for public student accounts; add real per-student authentication before exposing it publicly.
 
-Create and configure a separate hosting project for deployment. Do not commit project identifiers or credentials. Server secrets must be configured through the hosting provider, not stored in this repository.
+On the VPS, from `/opt/firstrole`, start it with:
+
+```sh
+docker compose up -d --build
+docker compose ps
+```
+
+To view it from your computer without making it public, open an SSH tunnel:
+
+```sh
+ssh -L 8790:127.0.0.1:8790 root@YOUR_VPS_IP
+```
+
+Then visit `http://127.0.0.1:8790`. Keep the SSH session open while using the preview. `docker compose logs -f firstrole` shows service logs; `docker compose down` stops the service while preserving its named data volume.
+
+`npm run build` emits React assets in `dist/client` and a standalone Worker ESM at `dist/server/index.js`. Assets and locally installed fonts are served by the Worker. `drizzle/` contains generated, schema-only migrations. Generate subsequent migrations with `npm run db:generate`; do not modify applied migrations.
+
+For VPS use, configure `FIRSTROLE_STAFF_IDS` or `FIRSTROLE_STAFF_EMAILS` through the server's private environment file only if staff features are required. Never commit provider keys or server secrets. All other identities receive student access. The current local preview uses a shared identity, so keep it on loopback until per-student authentication is implemented.
 
 ## Validation and limits
 

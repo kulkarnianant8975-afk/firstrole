@@ -1,0 +1,10 @@
+.git
+.local
+.env
+.env.*
+!.env.example
+node_modules
+dist
+outputs
+.openai
+.DS_Store

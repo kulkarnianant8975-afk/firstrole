@@ -33,6 +33,6 @@ createServer(async (req, res) => {
     res.writeHead(500);
     res.end("Preview error");
   }
-}).listen(port, "127.0.0.1", () =>
+}).listen(port, process.env.HOST || "127.0.0.1", () =>
   console.log(`Local: http://127.0.0.1:${port}`),
 );
