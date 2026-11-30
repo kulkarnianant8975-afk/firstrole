@@ -48,5 +48,9 @@ await build({
   outfile: "dist/server/index.js",
   minify: true,
 });
-await copyFile(".openai/hosting.json", "dist/.openai/hosting.json");
+try {
+  await copyFile(".openai/hosting.json", "dist/.openai/hosting.json");
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+}
 console.log("Built React app and API Worker.");
