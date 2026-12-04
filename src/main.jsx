@@ -65,8 +65,7 @@ const defaultPreferences = {
   location: "",
   remote: false,
 };
-const signInUrl = "/signin-with-chatgpt?return_to=%2F";
-const signOutUrl = "/signout-with-chatgpt?return_to=%2F";
+const signInUrl = "/auth/google";
 const date = (t) =>
   new Date(t).toLocaleString("en-IN", {
     day: "numeric",
@@ -521,8 +520,8 @@ function App() {
                 Sign in to browse verified fresher jobs and save your
                 preferences.
               </p>
-              <a className="button primary" href={signInUrl} target="_top">
-                Sign in with ChatGPT <ArrowUpRight size={15} />
+              <a className="button primary" href={signInUrl}>
+                Sign in with Google <ArrowUpRight size={15} />
               </a>
             </>
           ) : stateStatus === "error" ? (
@@ -654,10 +653,30 @@ function App() {
             </b>
           </div>
           <div className="topbar-right">
-            <a className="text-button" href={signOutUrl} target="_top">
+            {live.user?.email && (
+              <span className="banner-detail" title={live.user.email}>
+                {live.user.name || live.user.email}
+              </span>
+            )}
+            <button
+              type="button"
+              className="text-button"
+              onClick={async () => {
+                await fetch("/auth/logout", { method: "POST" });
+                setLive(blank);
+                setStateStatus("signed-out");
+              }}
+            >
               Sign out
-            </a>
-            <div className="top-avatar">PI</div>
+            </button>
+            <div className="top-avatar">
+              {(live.user?.name || "FR")
+                .split(/\s+/)
+                .map((part) => part[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase()}
+            </div>
           </div>
         </header>
         {isStaff && (

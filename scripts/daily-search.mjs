@@ -1,6 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { env } from "./runtime-env.mjs";
 import { advanceDaily } from "../server/api.mjs";
+import { pollImapAlerts } from "../server/imap-intake.mjs";
+import { fetchPublicFeedLeads, registry } from "../server/providers.mjs";
+import { collectLeads } from "../server/collection.mjs";
+import { validHTTPS } from "../server/policy.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -13,16 +17,59 @@ async function wait(ms) {
   });
 }
 
+async function notifyStaffIfEligible(runResult) {
+  if (!validHTTPS(env.FIRSTROLE_ALERT_WEBHOOK_URL)) return;
+  try {
+    const row = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM jobs WHERE status='review' AND json_extract(payload,'$.eligibleForApproval')=1",
+    ).first();
+    const eligibleCount = row?.n || 0;
+    if (!eligibleCount) return;
+    await fetch(env.FIRSTROLE_ALERT_WEBHOOK_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: `FirstRole: ${eligibleCount} verified fresher ${eligibleCount === 1 ? "role is" : "roles are"} ready for staff approval (run ${runResult.id}: ${runResult.status}).`,
+        eligibleCount,
+        runId: runResult.id,
+        status: runResult.status,
+      }),
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    console.error("Staff webhook error:", error.message);
+  }
+}
+
 // Each advance commits one durable step. The worker wakes on the next hour or sooner
 // when a source retry becomes due. Employer discovery windows remain four hours.
 do {
   try {
+    const imapResult = await pollImapAlerts(env.DB, registry(env), env).catch((error) => ({
+      error: error.message,
+    }));
+    if (!imapResult.skipped) console.log(JSON.stringify({ imap: imapResult }));
+
+    if (env.FIRSTROLE_PUBLIC_FEEDS !== "0") {
+      try {
+        const feedLeads = await fetchPublicFeedLeads();
+        if (feedLeads.length) {
+          const feedResult = await collectLeads(env.DB, registry(env), feedLeads);
+          console.log(JSON.stringify({ publicFeeds: feedResult.counts }));
+        }
+      } catch (error) {
+        console.error("Public feeds error:", error.message);
+      }
+    }
+
+    let finalResult = null;
     while (!stop.signal.aborted) {
       const response = await advanceDaily(env);
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Background job search failed.");
       console.log(JSON.stringify(result));
       if (result.status !== "running") {
+        finalResult = result;
         if (!continuous && result.status === "partial") process.exitCode = 1;
         break;
       }
@@ -33,6 +80,9 @@ do {
         if (!continuous && waitTime > 30_000) break;
         await wait(waitTime);
       }
+    }
+    if (finalResult && finalResult.step > 0) {
+      await notifyStaffIfEligible(finalResult);
     }
   } catch (error) {
     console.error(error.message);

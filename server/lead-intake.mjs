@@ -55,9 +55,11 @@ function listingUrl(url, company) {
 }
 
 function postingAt(html, company, url, expectedTitle) {
+  const expectedOrg = canonical(company.organizationName || company.company);
   const postings = jobObjects(html).filter((job) =>
     typeof job.title === "string" && typeof job.description === "string" &&
-    canonical(job.hiringOrganization?.name) === canonical(company.organizationName || company.company) &&
+    (canonical(job.hiringOrganization?.name) === expectedOrg ||
+      canonical(job.hiringOrganization?.alternateName) === expectedOrg) &&
     (!expectedTitle || canonical(job.title) === canonical(expectedTitle)) &&
     (!job.url || job.url === url),
   );
@@ -129,11 +131,14 @@ async function officialHTMLJob(company, url, job, verified, applicationConcern =
 export async function inspectOfficialHTML(company, url, expectedTitle) {
   if (!validHTTPS(url) || new URL(url).origin !== new URL(company.careerUrl).origin)
     throw new Error("The vacancy is outside the approved employer website.");
-  const careers = await read(company.careerUrl);
+  const [careers, firstHtml] = await Promise.all([
+    read(company.careerUrl),
+    read(url),
+  ]);
   if (url !== company.careerUrl && !careerLinks(careers, company.careerUrl).some((link) =>
     listingUrl(link, company) === url))
     throw new Error("The official careers page does not link to this exact vacancy.");
-  const first = postingAt(await read(url), company, url, expectedTitle);
+  const first = postingAt(firstHtml, company, url, expectedTitle);
   const detail = await read(url);
   const second = postingAt(detail, company, url, first.title);
   if (JSON.stringify(first) !== JSON.stringify(second))
@@ -278,6 +283,28 @@ export async function verifyDiscoveredLead(lead, companies, catalogs = new Map()
       /^[A-Z0-9]{10}$/.test(parts[2])
     ) {
       const job = await inspectOne(company, parts[2]);
+      if (canonical(job.title) !== canonical(lead.title) || job.track !== base.track)
+        throw new Error("The official title differs from the discovered lead.");
+      return { ...job, ...assess(job), discoveryUrl: lead.url, signals: base.signals };
+    }
+    if (
+      company.provider === "ashby" &&
+      u.hostname === "jobs.ashbyhq.com" &&
+      parts[0] === company.board &&
+      parts.length >= 2
+    ) {
+      const job = await inspectOne(company, parts[1]);
+      if (canonical(job.title) !== canonical(lead.title) || job.track !== base.track)
+        throw new Error("The official title differs from the discovered lead.");
+      return { ...job, ...assess(job), discoveryUrl: lead.url, signals: base.signals };
+    }
+    if (
+      company.provider === "smartrecruiters" &&
+      (u.hostname === "jobs.smartrecruiters.com" || u.hostname === "careers.smartrecruiters.com") &&
+      parts[0] === company.board &&
+      parts.length >= 2
+    ) {
+      const job = await inspectOne(company, parts[1].split("-")[0]);
       if (canonical(job.title) !== canonical(lead.title) || job.track !== base.track)
         throw new Error("The official title differs from the discovered lead.");
       return { ...job, ...assess(job), discoveryUrl: lead.url, signals: base.signals };

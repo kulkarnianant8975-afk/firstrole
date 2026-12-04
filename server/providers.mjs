@@ -11,7 +11,7 @@ export function registry(env) {
               c.company.length < 120 &&
               c.enabled !== false &&
               validHTTPS(c.careerUrl) &&
-              ["greenhouse", "lever", "workable", "official-html"].includes(c.provider) &&
+              ["greenhouse", "lever", "workable", "ashby", "smartrecruiters", "official-html"].includes(c.provider) &&
               (c.provider === "official-html" || /^[a-zA-Z0-9_-]{1,80}$/.test(c.board)),
           )
           .slice(0, 100)
@@ -86,6 +86,11 @@ export function boardMapping(html, c) {
     if (c.provider === "workable")
       return u.hostname === "apply.workable.com" &&
         u.pathname.split("/").filter(Boolean).join("/") === c.board;
+    if (c.provider === "ashby")
+      return u.hostname === "jobs.ashbyhq.com" && u.pathname.split("/")[1] === c.board;
+    if (c.provider === "smartrecruiters")
+      return (u.hostname === "jobs.smartrecruiters.com" || u.hostname === "careers.smartrecruiters.com") &&
+        u.pathname.split("/")[1] === c.board;
     if (!["boards.greenhouse.io", "job-boards.greenhouse.io"].includes(u.hostname))
       return false;
     return u.pathname.split("/")[1] === c.board ||
@@ -247,14 +252,141 @@ function workableEvidence({ checkedAt, ...job }) {
   return JSON.stringify(job);
 }
 
+const SKILLS = [
+  "Java",
+  "Python",
+  "SQL",
+  "Spring",
+  "Power BI",
+  "Tableau",
+  "Pandas",
+  "Excel",
+  "Machine Learning",
+];
+
+function extractSkills(description) {
+  return SKILLS.filter((x) => new RegExp(`\\b${x}\\b`, "i").test(description));
+}
+
+function normalizeEmployment(value = "") {
+  return String(value).replace(/^FullTime$/i, "Full-time").replace(/_/g, "-");
+}
+
+async function ashbyJobs(c) {
+  const url = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(c.board)}?includeCompensation=true`;
+  const { jobs } = JSON.parse(await read(url));
+  if (!Array.isArray(jobs)) throw new Error("Ashby did not return a public jobs list.");
+  const postings = new Map();
+  for (const raw of jobs) {
+    if (typeof raw?.id !== "string" || typeof raw.title !== "string" ||
+        typeof (raw.descriptionPlain || raw.descriptionHtml) !== "string") continue;
+    const description = plain(raw.descriptionPlain || raw.descriptionHtml);
+    const dates = postingDates(description);
+    const published = typeof raw.publishedAt === "string"
+      ? postingDates("Posted on: " + raw.publishedAt.slice(0, 10)) : {};
+    const addr = raw.address?.postalAddress || {};
+    const location = raw.location ||
+      [addr.addressLocality, addr.addressRegion, addr.addressCountry].filter(Boolean).join(", ") ||
+      "Location not specified";
+    const indiaEligible = /^(?:IN|India)$/i.test(addr.addressCountry || "") ||
+      /\b(india|pune|mumbai|bengaluru|bangalore|hyderabad|delhi|noida|gurugram|gurgaon|chennai|kolkata|ahmedabad|indore|kochi|nagpur|coimbatore|thiruvananthapuram|mohali)\b/i.test(location);
+    postings.set(raw.id, {
+      id: `ashby:${c.board}:${raw.id}`,
+      company: c.company,
+      title: raw.title,
+      description,
+      track: roleFor(raw.title, description),
+      location,
+      employment: normalizeEmployment(raw.employmentType || ""),
+      ...dates,
+      postedDate: published.postedDate || dates.postedDate,
+      dateConflict: dates.dateConflict || published.dateConflict ||
+        Boolean(published.postedDate && dates.postedDate && published.postedDate !== dates.postedDate),
+      indiaEligible,
+      official: true,
+      sourceLinked: true,
+      independentCheck: false,
+      active: raw.isListed !== false,
+      checkedAt: Date.now(),
+      staffReviewed: false,
+      provider: "ashby",
+      board: c.board,
+      requisitionId: raw.id,
+      officialUrl: raw.jobUrl || `https://jobs.ashbyhq.com/${c.board}/${raw.id}`,
+      careerUrl: c.careerUrl,
+      source: "Ashby",
+      skills: extractSkills(description),
+    });
+  }
+  return postings;
+}
+
+function normalizeSmartRecruiters(raw, c) {
+  const sections = Object.values(raw.jobAd?.sections || {})
+    .map((section) => section?.text || "")
+    .filter(Boolean)
+    .join(" ");
+  const description = plain(sections);
+  const dates = postingDates(description);
+  const published = typeof raw.releasedDate === "string"
+    ? postingDates("Posted on: " + raw.releasedDate.slice(0, 10)) : {};
+  const location = [raw.location?.city, raw.location?.region, raw.location?.country]
+    .filter(Boolean).join(", ") || "Location not specified";
+  const indiaEligible = /^in$/i.test(raw.location?.country || "") ||
+    /\b(india|pune|mumbai|bengaluru|bangalore|hyderabad|delhi|noida|gurugram|gurgaon|chennai|kolkata|ahmedabad|indore|kochi|nagpur|coimbatore|thiruvananthapuram|mohali)\b/i.test(location);
+  const id = String(raw.id);
+  return {
+    id: `smartrecruiters:${c.board}:${id}`,
+    company: c.company,
+    title: raw.name,
+    description,
+    track: roleFor(raw.name || "", description),
+    location,
+    employment: normalizeEmployment(raw.typeOfEmployment?.label || raw.typeOfEmployment?.id || ""),
+    ...dates,
+    postedDate: published.postedDate || dates.postedDate,
+    dateConflict: dates.dateConflict || published.dateConflict ||
+      Boolean(published.postedDate && dates.postedDate && published.postedDate !== dates.postedDate),
+    indiaEligible,
+    official: true,
+    sourceLinked: true,
+    independentCheck: false,
+    active: true,
+    checkedAt: Date.now(),
+    staffReviewed: false,
+    provider: "smartrecruiters",
+    board: c.board,
+    requisitionId: id,
+    officialUrl: raw.postingUrl || `https://jobs.smartrecruiters.com/${c.board}/${id}`,
+    careerUrl: c.careerUrl,
+    source: "SmartRecruiters",
+    skills: extractSkills(description),
+  };
+}
+
+async function smartRecruitersJobs(c) {
+  const url = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.board)}/postings?limit=100`;
+  const { content } = JSON.parse(await read(url));
+  if (!Array.isArray(content)) throw new Error("SmartRecruiters did not return a public jobs list.");
+  const relevant = content.filter((raw) => raw?.id && typeof raw.name === "string" &&
+    (roleFor(raw.name, "") || /\b(software|backend|graduate|trainee)\b/i.test(raw.name))).slice(0, 20);
+  const details = await Promise.all(
+    relevant.map(async (raw) => normalizeSmartRecruiters(
+      JSON.parse(await read(`https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.board)}/postings/${encodeURIComponent(raw.id)}`)),
+      c,
+    )),
+  );
+  return details;
+}
+
 export async function inspectOne(c, id) {
   if (c.provider === "official-html") {
     const { inspectOfficialHTML } = await import("./lead-intake.mjs");
     return inspectOfficialHTML(c, id);
   }
-  await mapping(c);
   if (c.provider === "workable") {
-    const first = (await workableJobs(c)).get(id);
+    const [, firstMap] = await Promise.all([mapping(c), workableJobs(c)]);
+    const first = firstMap.get(id);
     if (!first) throw new Error("This vacancy is absent from the employer's published jobs list.");
     const second = (await workableJobs(c)).get(id);
     const evidence = workableEvidence(first);
@@ -262,12 +394,33 @@ export async function inspectOne(c, id) {
       throw new Error("The official listing changed during the second check.");
     return { ...second, independentCheck: true, hash: await digest(evidence) };
   }
+  if (c.provider === "ashby") {
+    const [, firstMap] = await Promise.all([mapping(c), ashbyJobs(c)]);
+    const first = firstMap.get(id);
+    if (!first) throw new Error("This vacancy is absent from the employer's published jobs list.");
+    const second = (await ashbyJobs(c)).get(id);
+    const evidence = workableEvidence(first);
+    if (!second || evidence !== workableEvidence(second))
+      throw new Error("The official listing changed during the second check.");
+    return { ...second, independentCheck: true, hash: await digest(evidence) };
+  }
+  if (c.provider === "smartrecruiters") {
+    const detailUrl = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(c.board)}/postings/${encodeURIComponent(id)}`;
+    const [, firstRaw] = await Promise.all([mapping(c), read(detailUrl)]);
+    const first = normalizeSmartRecruiters(JSON.parse(firstRaw), c);
+    const second = normalizeSmartRecruiters(JSON.parse(await read(detailUrl)), c);
+    const evidence = workableEvidence(first);
+    if (first.requisitionId !== String(id) || evidence !== workableEvidence(second))
+      throw new Error("Official listing changed during the second check. Keep this vacancy in review.");
+    return { ...second, independentCheck: true, hash: await digest(evidence) };
+  }
   const url =
     boardURL(c) +
     "/" +
     encodeURIComponent(id) +
     (c.provider === "lever" ? "?mode=json" : "");
-  const first = normalize(JSON.parse(await read(url)), c, true);
+  const [, firstRaw] = await Promise.all([mapping(c), read(url)]);
+  const first = normalize(JSON.parse(firstRaw), c, true);
   const second = normalize(JSON.parse(await read(url)), c, true);
   if (first.requisitionId !== String(id) || second.requisitionId !== String(id))
     throw new Error("The source returned a different requisition.");
@@ -301,6 +454,10 @@ export async function discoverCompany(c, retryUrls) {
   const proof = await mapping(c);
   if (c.provider === "workable")
     return companyResults(c, proof, [...(await workableJobs(c)).values()]);
+  if (c.provider === "ashby")
+    return companyResults(c, proof, [...(await ashbyJobs(c)).values()]);
+  if (c.provider === "smartrecruiters")
+    return companyResults(c, proof, await smartRecruitersJobs(c));
   const data = JSON.parse(
     await read(
       boardURL(c) +
@@ -370,6 +527,13 @@ function exactBoardLead(url, companies) {
     if (company.provider === "workable" && hostname === "apply.workable.com" &&
         parts.length === 3 && parts[1] === "j" && /^[A-Z0-9]{10}$/.test(parts[2]))
       return { company, id: parts[2] };
+    if (company.provider === "ashby" && hostname === "jobs.ashbyhq.com" &&
+        parts.length >= 2 && /^[a-zA-Z0-9-]+$/.test(parts[1]))
+      return { company, id: parts[1] };
+    if (company.provider === "smartrecruiters" &&
+        (hostname === "jobs.smartrecruiters.com" || hostname === "careers.smartrecruiters.com") &&
+        parts.length >= 2 && /^[a-zA-Z0-9-]+$/.test(parts[1]))
+      return { company, id: parts[1].split("-")[0] };
   }
   return null;
 }
@@ -464,4 +628,68 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
     jobs,
     coverage: `${jobs.length} search leads. Index coverage is partial; no direct LinkedIn or Naukri account access.`,
   };
+}
+
+const INDIA_FEED_LOCATION = /\b(india|worldwide|anywhere|global|apac|pune|mumbai|bengaluru|bangalore|hyderabad|delhi|noida|gurugram|gurgaon|chennai|kolkata|ahmedabad|indore|kochi)\b/i;
+
+export async function fetchPublicFeedLeads() {
+  const leads = [];
+  const seen = new Set();
+
+  function maybeAdd({ url, officialUrl, company, title, location, snippet, sourceKind }) {
+    if (!validHTTPS(url) || seen.has(url) || typeof title !== "string" || typeof company !== "string") return;
+    if (/\b(senior|sr\.?|lead|principal|manager|staff|architect|intern|internship)\b/i.test(title)) return;
+    const text = plain(snippet || "").slice(0, 12000);
+    if (!roleFor(title, text)) return;
+    seen.add(url);
+    leads.push({
+      url,
+      ...(validHTTPS(officialUrl) ? { officialUrl } : {}),
+      company: plain(company).slice(0, 120),
+      title: plain(title).slice(0, 240),
+      location: plain(location || "India / Remote").slice(0, 120),
+      snippet: text,
+      sourceKind,
+    });
+  }
+
+  const [himalayas, arbeitnow] = await Promise.allSettled([
+    read("https://himalayas.app/jobs/api?limit=50").then((raw) => JSON.parse(raw)),
+    read("https://www.arbeitnow.com/api/job-board-api").then((raw) => JSON.parse(raw)),
+  ]);
+
+  if (himalayas.status === "fulfilled" && Array.isArray(himalayas.value?.jobs)) {
+    for (const job of himalayas.value.jobs) {
+      const restrictions = Array.isArray(job.locationRestrictions) ? job.locationRestrictions.join(", ") : "";
+      const eligibleLoc = !restrictions || INDIA_FEED_LOCATION.test(restrictions);
+      if (!eligibleLoc) continue;
+      maybeAdd({
+        url: job.guid || job.applicationLink,
+        officialUrl: job.applicationLink,
+        company: job.companyName,
+        title: job.title,
+        location: restrictions || "Remote – Worldwide / India",
+        snippet: job.description || job.excerpt || "",
+        sourceKind: "public-feed:himalayas",
+      });
+    }
+  }
+
+  if (arbeitnow.status === "fulfilled" && Array.isArray(arbeitnow.value?.data)) {
+    for (const job of arbeitnow.value.data) {
+      const loc = job.location || "";
+      if (!INDIA_FEED_LOCATION.test(loc) && !job.remote) continue;
+      if (job.remote && loc && !INDIA_FEED_LOCATION.test(loc)) continue;
+      maybeAdd({
+        url: job.url,
+        company: job.company_name,
+        title: job.title,
+        location: loc || "Remote – India",
+        snippet: job.description || "",
+        sourceKind: "public-feed:arbeitnow",
+      });
+    }
+  }
+
+  return leads.slice(0, 25);
 }

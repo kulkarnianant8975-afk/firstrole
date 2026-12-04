@@ -77,7 +77,7 @@
     "careerUrl": "https://picoids.com/careers",
     "provider": "official-html",
     "postingPath": "/careers/",
-    "organizationName": "Picoids Technology and Consulting"
+    "organizationName": "Picoids"
   },
   {
     "company": "SphinxHire",
@@ -85,5 +85,17 @@
     "provider": "official-html",
     "postingPath": "/careers/sphinxhire/jobs/",
     "organizationName": "SphinxHire"
+  },
+  {
+    "company": "Hevo Data",
+    "careerUrl": "https://hevodata.com/careers/",
+    "provider": "lever",
+    "board": "hevodata"
+  },
+  {
+    "company": "Freshworks",
+    "careerUrl": "https://www.freshworks.com/company/careers/",
+    "provider": "smartrecruiters",
+    "board": "Freshworks"
   }
 ]

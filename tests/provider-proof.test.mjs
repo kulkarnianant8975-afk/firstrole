@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardMapping, discoverCompany, inspectOne, leadSignals} from '../server/providers.mjs';
+import {boardMapping, discoverCompany, fetchPublicFeedLeads, inspectOne, leadSignals} from '../server/providers.mjs';
 import {postingDates, assess} from '../server/policy.mjs';
 const company={careerUrl:'https://employer.example/careers',board:'employer',provider:'greenhouse'};
 test('only exact employer-linked boards establish source ownership',()=>{
@@ -64,4 +64,108 @@ test('expired or invalid deadline prevents publication',()=>{
   assert.equal(assess(bad).status,'review');
   assert.equal(bad.dateConflict,true);
   assert.equal(postingDates('Apply by 2026-11-14. Closing date: 2026-11-16.').dateConflict,true);
+});
+test('Ashby checks the employer board link and exact published requisition', async (t) => {
+  const source = { company: 'Ashby Co', provider: 'ashby', board: 'ashby-co', careerUrl: 'https://ashby-co.example/careers' };
+  const posting = {
+    id: 'ashby-job-1',
+    title: 'Python Developer',
+    descriptionPlain: 'Full-time role. Freshers are welcome. No prior experience is required.',
+    location: 'Bengaluru, India',
+    employmentType: 'FullTime',
+    publishedAt: '2026-11-20T10:00:00Z',
+    jobUrl: 'https://jobs.ashbyhq.com/ashby-co/ashby-job-1',
+    isListed: true,
+    address: { postalAddress: { addressLocality: 'Bengaluru', addressCountry: 'IN' } },
+  };
+  let jobs = [posting];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === source.careerUrl) return new Response('<a href="https://jobs.ashbyhq.com/ashby-co">Jobs</a>');
+    if (String(url).startsWith('https://api.ashbyhq.com/posting-api/job-board/ashby-co')) return Response.json({ jobs });
+    throw new Error('Unexpected ' + url);
+  });
+  const checked = await inspectOne(source, posting.id);
+  assert.equal(checked.independentCheck, true);
+  assert.equal(checked.employment, 'Full-time');
+  assert.equal(checked.indiaEligible, true);
+  assert.equal(assess(checked).eligibleForApproval, true);
+  jobs = [];
+  await assert.rejects(inspectOne(source, posting.id), /absent from the employer/);
+});
+test('SmartRecruiters checks the employer board link and exact published requisition', async (t) => {
+  const source = { company: 'SR Co', provider: 'smartrecruiters', board: 'SRCo', careerUrl: 'https://sr-co.example/careers' };
+  const posting = {
+    id: '744000012345',
+    name: 'Java Developer',
+    location: { city: 'Pune', region: 'MH', country: 'in' },
+    typeOfEmployment: { label: 'Full-time' },
+    releasedDate: '2026-11-22T09:00:00Z',
+    postingUrl: 'https://jobs.smartrecruiters.com/SRCo/744000012345',
+    jobAd: {
+      sections: {
+        jobDescription: { text: 'Freshers are welcome. No prior experience is required. Java Spring.' },
+      },
+    },
+  };
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url === source.careerUrl) return new Response('<a href="https://jobs.smartrecruiters.com/SRCo">Careers</a>');
+    if (url === 'https://api.smartrecruiters.com/v1/companies/SRCo/postings?limit=100') return Response.json({ content: [posting] });
+    if (url === 'https://api.smartrecruiters.com/v1/companies/SRCo/postings/744000012345') return Response.json(posting);
+    throw new Error('Unexpected ' + url);
+  });
+  const checked = await inspectOne(source, posting.id);
+  assert.equal(checked.independentCheck, true);
+  assert.equal(checked.indiaEligible, true);
+  assert.equal(assess(checked).eligibleForApproval, true);
+});
+test('fetchPublicFeedLeads filters India-eligible fresher tracks and skips senior/foreign roles', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).startsWith('https://himalayas.app/')) {
+      return Response.json({
+        jobs: [
+          {
+            guid: 'https://himalayas.app/companies/acme/jobs/python-developer',
+            applicationLink: 'https://boards.greenhouse.io/acme/jobs/123',
+            companyName: 'Acme',
+            title: 'Python Developer',
+            locationRestrictions: ['India'],
+            description: 'Full-time Python developer fresher role.',
+          },
+          {
+            guid: 'https://himalayas.app/companies/acme/jobs/senior-python',
+            companyName: 'Acme',
+            title: 'Senior Python Developer',
+            locationRestrictions: ['India'],
+            description: '5+ years.',
+          },
+          {
+            guid: 'https://himalayas.app/companies/acme/jobs/us-only',
+            companyName: 'Acme',
+            title: 'Java Developer',
+            locationRestrictions: ['United States'],
+            description: 'US only.',
+          },
+        ],
+      });
+    }
+    if (String(url).startsWith('https://www.arbeitnow.com/')) {
+      return Response.json({
+        data: [
+          {
+            url: 'https://www.arbeitnow.com/jobs/data-analyst-pune-1',
+            company_name: 'Pune Analytics',
+            title: 'Data Analyst',
+            location: 'Pune, India',
+            remote: false,
+            description: 'SQL and Excel for freshers.',
+          },
+        ],
+      });
+    }
+    throw new Error('Unexpected ' + url);
+  });
+  const leads = await fetchPublicFeedLeads();
+  assert.equal(leads.length, 2);
+  assert.equal(leads[0].officialUrl, 'https://boards.greenhouse.io/acme/jobs/123');
+  assert.equal(leads[1].company, 'Pune Analytics');
 });

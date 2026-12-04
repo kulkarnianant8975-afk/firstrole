@@ -117,23 +117,27 @@ function discoveryTasks(env, scheduledSlot) {
     for (const track of TRACKS) {
       tasks.push({ type: "web", track, label: `Search · ${track}` });
       if (scheduledSlot !== undefined) {
-        const regions = ["Maharashtra", "Gujarat", "Delhi NCR", "Karnataka", "Telangana", "Tamil Nadu", "Kerala", "Rajasthan"];
+        const regions = ["Pune", "Bengaluru", "Hyderabad", "Chennai", "Noida", "Mumbai", "Maharashtra", "Delhi NCR"];
+        const domains = [
+          "linkedin.com",
+          "naukri.com",
+          "boards.greenhouse.io",
+          "jobs.lever.co",
+          "apply.workable.com",
+          "jobs.ashbyhq.com",
+          "jobs.smartrecruiters.com",
+        ];
         const slot = Math.floor(scheduledSlot / 4);
-        const domain = slot % 2 === 0 ? "linkedin.com" : "naukri.com";
-        // Search results expose multiple pages. Rotate each portal through pages
+        const domain = domains[slot % domains.length];
+        // Search results expose multiple pages. Rotate each portal/ATS through pages
         // across scheduled windows so a single high-volume query cannot monopolize
         // the first page of results.
-        const offset = Math.floor(slot / 2);
+        const offset = Math.floor(slot / domains.length);
         tasks.push({ type: "web", track, domain, offset, label: `${domain} · ${track} · page ${offset + 1}` });
         const region = regions[(slot + Math.floor(Date.now() / 86400000)) % regions.length];
         tasks.push({ type: "web", track, region, label: `${region} · ${track}` });
       }
     }
-  } else {
-    // Record the missing broad-discovery provider as an explicit failed source.
-    // Otherwise a run of only curated employer feeds can look like a complete
-    // India-wide search even though public-index discovery never ran.
-    tasks.push({ type: "coverage", label: "Web discovery · backend provider not configured" });
   }
   for (const company of registry(env).filter(source =>
     source.provider !== "official-html" || /^\/(?:[a-z0-9_.-]+\/)*$/i.test(source.postingPath || "")))
@@ -141,14 +145,21 @@ function discoveryTasks(env, scheduledSlot) {
   return tasks;
 }
 
-async function createRun(db, id, owner, tasks) {
+async function createRun(db, id, owner, tasks, env = {}) {
   if (!tasks.length)
     throw err("No employer sources are configured. Staff must add approved company sources before discovery can run.", 409);
   const now = Date.now();
+  const events = !env.BRAVE_SEARCH_API_KEY ? [{
+    label: "Web discovery · backend provider not configured",
+    status: "unavailable",
+    message: "Broad web discovery was not run: the administrator has not configured a backend search provider. Employer feeds and alerts do not provide complete India-wide coverage.",
+    count: 0,
+    time: now,
+  }] : [];
   await db.prepare(
     "INSERT INTO runs (id,owner,status,created_at,updated_at,lease_until,step,payload) VALUES (?,?,?,?,?,0,0,?) ON CONFLICT DO NOTHING",
   ).bind(id, owner, "running", now, now,
-    JSON.stringify({ id, tasks, events: [], total: tasks.length })).run();
+    JSON.stringify({ id, tasks, events, total: tasks.length })).run();
   const row = await db.prepare(
     "SELECT * FROM runs WHERE owner=? AND status='running' ORDER BY created_at ASC LIMIT 1",
   ).bind(owner).first();
@@ -230,10 +241,12 @@ async function advanceRun(db, env, row) {
   try {
     if (!task) throw new Error("No pending source task.");
     const result = await executeTask(db, env, task);
-    // New official leads join this run so discovery is followed by an independent recheck.
+    // Only auto-recheck leads that pass fresher/location/track policy and can qualify for approval.
     for (const job of result.jobs) {
       const alreadyQueued = run.tasks.some((candidate) => candidate.jobId === job.id);
-      if (job.status !== "rejected" && job.official && job.provider && job.requisitionId &&
+      const qualifiable = job.eligibleForApproval ||
+        assess({ ...job, independentCheck: true }).eligibleForApproval;
+      if (qualifiable && job.status !== "rejected" && job.official && job.provider && job.requisitionId &&
           !alreadyQueued && run.tasks.length < MAX_TASKS_PER_RUN)
         run.tasks.push({ type: "recheck", jobId: job.id,
           label: `Recheck · ${job.company} · ${job.title}` });
@@ -294,10 +307,13 @@ export async function advanceDaily(env) {
     if (!row) {
       const approved = await all(db,
         "SELECT * FROM jobs WHERE status IN ('verified','review') ORDER BY status DESC, checked_at ASC LIMIT 500");
-      const rechecks = approved.map(decode).filter((job) => job.official && job.provider && job.requisitionId)
+      const rechecks = approved.map(decode)
+        .filter((job) => job.official && job.provider && job.requisitionId &&
+          (job.status === "verified" || job.eligibleForApproval ||
+            assess({ ...job, independentCheck: true }).eligibleForApproval))
         .slice(0, 200).map((job) => ({ type: "recheck", jobId: job.id,
           label: `Recheck · ${job.company} · ${job.title}` }));
-      row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())]);
+      row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())], env);
     }
     const outcome = await advanceRun(db, env, row);
     const resumedOlderRun = row.id !== id && ["completed", "partial"].includes(outcome.status);
@@ -410,7 +426,14 @@ export async function handleAPI(request, env) {
         referrals: staff ? refs.map(decode) : [],
         connections: staff ? connection(env) : [],
         ...(staff ? { coverage } : {}),
-        user: { name: staff ? "Institute workspace" : "Student workspace", role: staff ? "staff" : "student" },
+        user: {
+          name: request.headers.get("oai-authenticated-user-name") ||
+            (staff ? "Institute workspace" : "Student workspace"),
+          ...(request.headers.get("oai-authenticated-user-email")
+            ? { email: request.headers.get("oai-authenticated-user-email") }
+            : {}),
+          role: staff ? "staff" : "student",
+        },
         preferences,
         pipeline: { lastCheckedAt: runs.length ? Math.max(...runs.map(r=>r.updated_at)) : null,
           status: runs.reduce((latest, run) => !latest || run.updated_at > latest.updated_at ? run : latest, null)?.status || "not-started" },
@@ -434,7 +457,7 @@ export async function handleAPI(request, env) {
       return json(preferences);
     }
     if (path === "/api/runs" && request.method === "POST") {
-      const row = await createRun(db, crypto.randomUUID(), owner, discoveryTasks(env));
+      const row = await createRun(db, crypto.randomUUID(), owner, discoveryTasks(env), env);
       return json({ id: row.id }, 202);
     }
     const advance = path.match(/^\/api\/runs\/([^/]+)\/advance$/);

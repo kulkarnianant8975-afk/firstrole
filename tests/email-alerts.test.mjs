@@ -63,3 +63,27 @@ test("unrelated senders cannot populate alert intake", () =>
     ]).ignoredMessages,
     1,
   ));
+test("Internshala, Foundit and Wellfound alerts canonicalize cleanly", () => {
+  assert.equal(
+    canonicalJobURL("https://internshala.com/job/detail/fresher-python-developer-job-in-pune-at-example123?utm_source=email"),
+    "https://internshala.com/job/detail/fresher-python-developer-job-in-pune-at-example123",
+  );
+  assert.equal(
+    canonicalJobURL("https://www.foundit.in/job/java-developer-pune-12345?utm_medium=alert"),
+    "https://www.foundit.in/job/java-developer-pune-12345",
+  );
+  assert.equal(
+    canonicalJobURL("https://wellfound.com/jobs/3141592-junior-data-analyst?source=email"),
+    "https://wellfound.com/jobs/3141592-junior-data-analyst",
+  );
+  const res = extractJobAlerts([
+    {
+      id: "i1",
+      from: "Internshala <alerts@internshala.com>",
+      html: '<a href="https://internshala.com/job/detail/python-developer-123?trk=1">Python Developer</a><span>Example Labs</span><span>Pune</span>',
+    },
+  ]);
+  assert.equal(res.leads.length, 1);
+  assert.equal(res.leads[0].track, "Python Developer");
+  assert.equal(res.leads[0].company, "Example Labs");
+});

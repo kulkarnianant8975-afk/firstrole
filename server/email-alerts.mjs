@@ -15,6 +15,21 @@ export function canonicalJobURL(raw) {
       /^\/(?:jd\/)?job-listings-[a-z0-9-]+$/i.test(url.pathname)
     )
       return "https://www.naukri.com" + url.pathname.replace(/^\/jd\//, "/");
+    if (
+      /(^|\.)internshala\.com$/i.test(url.hostname) &&
+      /^\/job\/detail\/[a-z0-9-]+$/i.test(url.pathname)
+    )
+      return "https://internshala.com" + url.pathname;
+    if (
+      /(^|\.)foundit\.in$/i.test(url.hostname) &&
+      /^\/job\/[a-z0-9-]+$/i.test(url.pathname)
+    )
+      return "https://www.foundit.in" + url.pathname;
+    if (
+      /(^|\.)wellfound\.com$/i.test(url.hostname) &&
+      /^\/jobs\/\d+(?:-[a-z0-9-]+)?$/i.test(url.pathname)
+    )
+      return "https://wellfound.com" + url.pathname;
     return null;
   } catch {
     return null;
@@ -50,7 +65,7 @@ export function extractJobAlerts(messages) {
     const sender =
       message.from?.match(/<?([^\s<>]+@[^\s<>]+)>?$/)?.[1]?.toLowerCase() || "";
     if (
-      !/@(?:[a-z0-9.-]+\.)?(?:linkedin\.com|naukri\.com|naukrimail\.com)$/.test(
+      !/@(?:[a-z0-9.-]+\.)?(?:linkedin\.com|naukri\.com|naukrimail\.com|internshala\.com|foundit\.in|wellfound\.com|angel\.co)$/.test(
         sender,
       )
     ) {
