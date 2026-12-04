@@ -64,6 +64,10 @@ const defaultPreferences = {
   track: null,
   location: "",
   remote: false,
+  degree: "",
+  graduationYear: "",
+  skills: [],
+  appliedIds: [],
 };
 const signInUrl = "/auth/google";
 const date = (t) =>
@@ -190,16 +194,19 @@ function App() {
   const preferences = live.profile ?? live.preferences ?? defaultPreferences;
   const navItems = isStaff
     ? nav
-    : nav
-        .filter(([id]) => ["discover", "saved", "companies"].includes(id))
-        .map(([id, label, Icon]) => [
-          id,
-          id === "companies" ? "Companies to follow" : label,
-          Icon,
-        ]);
+    : [
+        ...nav
+          .filter(([id]) => ["discover", "saved", "companies"].includes(id))
+          .map(([id, label, Icon]) => [
+            id,
+            id === "companies" ? "Companies to follow" : label,
+            Icon,
+          ]),
+        ["profile", "My profile", Users],
+      ];
   useEffect(() => {
     if (isStaff) return;
-    if (!["discover", "saved", "companies"].includes(page)) setPage("discover");
+    if (!["discover", "saved", "companies", "profile"].includes(page)) setPage("discover");
     if (["setup", "happenstance"].includes(modal)) setModal(null);
     if (selected && !live.jobs.some((job) => job.id === selected.id))
       setSelected(null);
@@ -300,6 +307,24 @@ function App() {
       tell(e.message);
     } finally {
       setSavingPreferences(false);
+    }
+  }
+  async function toggleApplied(job) {
+    if (!isStudent) return;
+    const current = Array.isArray(preferences.appliedIds) ? preferences.appliedIds : [];
+    const nextApplied = current.includes(job.id)
+      ? current.filter((id) => id !== job.id)
+      : [...current, job.id];
+    try {
+      await api("/profile", {
+        ...defaultPreferences,
+        ...preferences,
+        appliedIds: nextApplied,
+      });
+      await refresh();
+      tell(current.includes(job.id) ? "Removed applied mark." : "Marked as applied.");
+    } catch (e) {
+      tell(e.message);
     }
   }
   async function save(job) {
@@ -479,6 +504,10 @@ function App() {
           connections: [
             "Give your agent the right access.",
             "Connect discovery, official sources and your professional network.",
+          ],
+          profile: [
+            "Your fresher profile.",
+            "Set your skills, degree, and preferences for tailored role matching.",
           ],
         }[page];
   const connections = live.connections.length
@@ -949,7 +978,10 @@ function App() {
                           key={job.id}
                           job={job}
                           saved={data.saved.includes(job.id)}
+                          applied={(preferences.appliedIds || []).includes(job.id)}
+                          userSkills={preferences.skills || []}
                           onSave={() => save(job)}
+                          onApply={() => toggleApplied(job)}
                           onOpen={() => {
                             setSelected(job);
                             setReviewed(false);
@@ -1363,6 +1395,136 @@ function App() {
                 />
               )}
             </>
+          )}
+          {page === "profile" && isStudent && (
+            <section className="panel" style={{ maxWidth: 680 }}>
+              <div className="section-heading" style={{ marginBottom: 16 }}>
+                <div>
+                  <h2>{live.user?.name || "Student Profile"}</h2>
+                  <p className="muted">{live.user?.email || "Signed in via Google"}</p>
+                </div>
+                <span className="status complete">
+                  {(preferences.appliedIds || []).length} applied · {data.saved.length} saved
+                </span>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSavingPreferences(true);
+                  try {
+                    await api("/profile", {
+                      ...defaultPreferences,
+                      ...preferenceDraft,
+                      location: (preferenceDraft.location || "").trim(),
+                    });
+                    await refresh();
+                    tell("Student profile saved.");
+                  } catch (err) {
+                    tell(err.message);
+                  } finally {
+                    setSavingPreferences(false);
+                  }
+                }}
+                style={{ display: "grid", gap: 16 }}
+              >
+                <label>
+                  Target fresher track
+                  <select
+                    value={preferenceDraft.track || ""}
+                    onChange={(e) =>
+                      setPreferenceDraft((p) => ({ ...p, track: e.target.value || null }))
+                    }
+                  >
+                    <option value="">All 4 IT tracks</option>
+                    {tracks.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                  <label>
+                    Preferred city
+                    <input
+                      value={preferenceDraft.location || ""}
+                      onChange={(e) =>
+                        setPreferenceDraft((p) => ({ ...p, location: e.target.value }))
+                      }
+                      placeholder="e.g. Pune, Bengaluru, Hyderabad"
+                      maxLength={80}
+                    />
+                  </label>
+                  <label>
+                    Degree / Qualification
+                    <input
+                      value={preferenceDraft.degree || ""}
+                      onChange={(e) =>
+                        setPreferenceDraft((p) => ({ ...p, degree: e.target.value }))
+                      }
+                      placeholder="e.g. B.E. / B.Tech / MCA / B.Sc"
+                      maxLength={60}
+                    />
+                  </label>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, alignItems: "end" }}>
+                  <label>
+                    Graduation year
+                    <input
+                      value={preferenceDraft.graduationYear || ""}
+                      onChange={(e) =>
+                        setPreferenceDraft((p) => ({ ...p, graduationYear: e.target.value }))
+                      }
+                      placeholder="e.g. 2025 or 2026"
+                      maxLength={10}
+                    />
+                  </label>
+                  <label className="preference-toggle" style={{ marginBottom: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(preferenceDraft.remote)}
+                      onChange={(e) =>
+                        setPreferenceDraft((p) => ({ ...p, remote: e.target.checked }))
+                      }
+                    />
+                    Prefer remote / hybrid roles
+                  </label>
+                </div>
+                <div>
+                  <span style={{ display: "block", fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
+                    Your skills (used to highlight matching jobs)
+                  </span>
+                  <div className="role-tabs">
+                    {["Java", "Python", "SQL", "Spring", "Pandas", "Power BI", "Tableau", "Excel", "Machine Learning", "React", "Git", "Docker"].map((skill) => {
+                      const active = (preferenceDraft.skills || []).includes(skill);
+                      return (
+                        <button
+                          type="button"
+                          key={skill}
+                          className={active ? "active" : ""}
+                          onClick={() =>
+                            setPreferenceDraft((p) => {
+                              const cur = p.skills || [];
+                              return {
+                                ...p,
+                                skills: cur.includes(skill)
+                                  ? cur.filter((s) => s !== skill)
+                                  : [...cur, skill].slice(0, 15),
+                              };
+                            })
+                          }
+                        >
+                          {skill}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <button className="button primary" type="submit" disabled={savingPreferences}>
+                    {savingPreferences ? "Saving…" : "Save profile"}
+                  </button>
+                </div>
+              </form>
+            </section>
           )}
           {page === "companies" && (
             <>
@@ -2016,8 +2178,13 @@ function Stat({ label, value, icon: Icon, note, color = "", onClick }) {
     </div>
   );
 }
-function JobCard({ job, saved, onSave, onOpen }) {
+function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen }) {
   const Icon = icons[job.track] || Briefcase;
+  const jobSkills = job.skills || [];
+  const matchedSkills = jobSkills.filter((s) =>
+    userSkills.some((u) => u.toLowerCase() === s.toLowerCase()),
+  );
+  const applyHref = safeLink(job.officialUrl);
   return (
     <article className="job-card">
       <div className="job-top">
@@ -2026,7 +2193,7 @@ function JobCard({ job, saved, onSave, onOpen }) {
         </div>
         <div>
           <b>{job.company}</b>
-          <span>{job.track}</span>
+          <span>{job.track} · {job.source || "Official"}</span>
         </div>
         <button
           className={`bookmark-button ${saved ? "saved" : ""}`}
@@ -2047,29 +2214,60 @@ function JobCard({ job, saved, onSave, onOpen }) {
       <div className="job-meta">
         <span>
           <Briefcase size={13} />
-          Full-time
+          Full-time · 0 Yrs
         </span>
         <i />
-        {job.mode || "See location"}
+        {job.closingDate ? `Apply by ${job.closingDate}` : job.postedDate ? `Posted ${job.postedDate}` : job.mode || "India eligible"}
       </div>
       <div className="skills">
-        {job.skills?.slice(0, 3).map((s) => (
-          <span key={s}>{s}</span>
-        ))}
+        {jobSkills.slice(0, 4).map((s) => {
+          const isMatch = userSkills.some((u) => u.toLowerCase() === s.toLowerCase());
+          return (
+            <span key={s} style={isMatch ? { background: "#dcfce7", color: "#166534", fontWeight: 600 } : undefined}>
+              {s}
+            </span>
+          );
+        })}
+        {matchedSkills.length > 0 && (
+          <span style={{ background: "#ecfdf5", color: "#065f46" }}>
+            {matchedSkills.length}/{jobSkills.length} match
+          </span>
+        )}
       </div>
       <div className="verified-strip">
         <ShieldCheck size={14} />
         <b>Verified fresher</b>
-        <span>0 years required</span>
+        <span>{applied ? "Applied" : "Official source checked"}</span>
       </div>
       <div className="job-bottom">
         <span>
           <Clock size={12} />
           {ago(job.checkedAt)}
         </span>
-        <button onClick={onOpen}>
-          View opportunity <ArrowUpRight size={15} />
-        </button>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {onApply && (
+            <button
+              type="button"
+              className="text-button"
+              onClick={onApply}
+            >
+              {applied ? "Applied ✓" : "Mark applied"}
+            </button>
+          )}
+          {applyHref && (
+            <a
+              className="text-button"
+              href={applyHref}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Apply <ExternalLink size={13} />
+            </a>
+          )}
+          <button onClick={onOpen}>
+            Details <ArrowUpRight size={15} />
+          </button>
+        </div>
       </div>
     </article>
   );

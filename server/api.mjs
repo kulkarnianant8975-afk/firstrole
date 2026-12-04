@@ -450,7 +450,23 @@ export async function handleAPI(request, env) {
           typeof body.location !== "string" || body.location.length > 80 ||
           typeof body.remote !== "boolean")
         throw err("Choose one of the supported roles, a location, and a remote-work preference.");
-      const preferences = { track: body.track, location: body.location.trim(), remote: body.remote };
+      const skills = Array.isArray(body.skills)
+        ? body.skills.filter((s) => typeof s === "string" && s.trim()).map((s) => s.trim().slice(0, 40)).slice(0, 15)
+        : [];
+      const appliedIds = Array.isArray(body.appliedIds)
+        ? body.appliedIds.filter((id) => typeof id === "string" && id.length <= 250).slice(0, 200)
+        : [];
+      const degree = typeof body.degree === "string" ? body.degree.trim().slice(0, 60) : "";
+      const graduationYear = typeof body.graduationYear === "string" ? body.graduationYear.trim().slice(0, 10) : "";
+      const preferences = {
+        track: body.track,
+        location: body.location.trim(),
+        remote: body.remote,
+        ...(degree ? { degree } : {}),
+        ...(graduationYear ? { graduationYear } : {}),
+        ...(skills.length ? { skills } : {}),
+        ...(appliedIds.length ? { appliedIds } : {}),
+      };
       await db.prepare(
         "INSERT INTO preferences (owner,payload,updated_at) VALUES (?,?,?) ON CONFLICT(owner) DO UPDATE SET payload=excluded.payload,updated_at=excluded.updated_at",
       ).bind(owner, JSON.stringify(preferences), Date.now()).run();
