@@ -481,3 +481,38 @@ test("finishing yesterday's interrupted run still requests today's search", asyn
   assert.equal(today.status, "completed");
   assert.notEqual(today.id, id);
 });
+
+test("FIRSTROLE_AUTO_APPROVE_OFFICIAL=1 auto-publishes eligible official jobs while still holding ineligible ones", async (t) => {
+  const d = db();
+  const company = { company: "Example", provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" };
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", COMPANY_SOURCES: JSON.stringify([company]) };
+  const good = {
+    id: 101,
+    title: "Python Developer",
+    content: "Full-time. Freshers are welcome. No prior experience is required.",
+    location: { name: "Pune, India" },
+    absolute_url: "https://boards.greenhouse.io/example/jobs/101",
+  };
+  const experienced = {
+    id: 102,
+    title: "Java Developer",
+    content: "Full-time. Freshers are welcome. Minimum 2 years of experience required.",
+    location: { name: "Pune, India" },
+    absolute_url: "https://boards.greenhouse.io/example/jobs/102",
+  };
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.includes("/careers")) return new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>');
+    if (url.includes("/jobs/101")) return Response.json(good);
+    if (url.includes("/jobs/102")) return Response.json(experienced);
+    return Response.json({ jobs: [good, experienced] });
+  });
+  let res;
+  do {
+    res = await (await advanceDaily(env)).json();
+  } while (res.status === "running");
+  assert.equal(res.status, "completed");
+  const studentState = await (await handleAPI(req("/state", undefined, "student-1"), env)).json();
+  assert.equal(studentState.jobs.length, 1);
+  assert.equal(studentState.jobs[0].title, "Python Developer");
+});

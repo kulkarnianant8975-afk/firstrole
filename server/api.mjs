@@ -184,8 +184,10 @@ async function executeTask(db, env, task) {
     try {
       if (!company) throw new Error("The approved employer source is no longer configured.");
       let fresh = await inspectOne(company, old.requisitionId);
-      fresh.staffReviewed = Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);
-      if (fresh.staffReviewed) fresh.reviewedBy = old.reviewedBy;
+      const autoApprove = env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" &&
+        assess(fresh).eligibleForApproval === true;
+      fresh.staffReviewed = autoApprove || Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);
+      if (fresh.staffReviewed) fresh.reviewedBy = autoApprove && !old.reviewedBy ? "auto-official-policy" : old.reviewedBy;
       fresh = { ...fresh, ...assess(fresh) };
       await replaceJob(db, fresh, previous);
       return { jobs: [], coverage: fresh.reason };
