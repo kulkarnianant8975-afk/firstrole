@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { env } from "./runtime-env.mjs";
 import { advanceDaily } from "../server/api.mjs";
 import { pollImapAlerts } from "../server/imap-intake.mjs";
+import { syncSheetSources } from "../server/sheet-intake.mjs";
 import { fetchPublicFeedLeads, registry } from "../server/providers.mjs";
 import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
@@ -49,6 +50,11 @@ do {
       error: error.message,
     }));
     if (!imapResult.skipped) console.log(JSON.stringify({ imap: imapResult }));
+
+    const sheetResult = await syncSheetSources(env.DB, env).catch((error) => ({
+      error: error.message,
+    }));
+    if (!sheetResult.skipped) console.log(JSON.stringify({ sheet: sheetResult }));
 
     if (env.FIRSTROLE_PUBLIC_FEEDS !== "0") {
       try {

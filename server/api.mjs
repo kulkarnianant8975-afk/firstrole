@@ -422,7 +422,14 @@ export async function handleAPI(request, env) {
         })),
         saved: saved.map((r) => r.job_id).filter((jobId) =>
           staff || jobs.some((job) => job.id === jobId && visible(job))),
-        contacts: contacts.map(decode),
+        contacts: contacts
+          .map(decode)
+          .filter((contact) => staff || contact.verified !== false)
+          .map((contact) => {
+            if (staff) return contact;
+            const { hrPhone, reason, ...studentContact } = contact;
+            return studentContact;
+          }),
         referrals: staff ? refs.map(decode) : [],
         connections: staff ? connection(env) : [],
         ...(staff ? { coverage } : {}),
