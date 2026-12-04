@@ -9,8 +9,8 @@ services:
       PORT: "8790"
       HOST: "0.0.0.0"
       FIRSTROLE_DB_PATH: /data/firstrole.sqlite
-      FIRSTROLE_STAFF_IDS: deployment-staff-disabled
-      FIRSTROLE_STAFF_EMAILS: ""
+      FIRSTROLE_STAFF_IDS: "${FIRSTROLE_STAFF_IDS:-deployment-staff-disabled}"
+      FIRSTROLE_STAFF_EMAILS: "${FIRSTROLE_STAFF_EMAILS:-}"
     ports:
       - "127.0.0.1:8790:8790"
     networks:

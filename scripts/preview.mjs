@@ -64,7 +64,7 @@ createServer(async (req, res) => {
         response = Response.json({ ok: false, db: "error" }, { status: 503 });
       }
     }
-    if (!response && req.url.startsWith("/auth/")) {
+    if (!response && (req.url.startsWith("/auth/") || req.url === "/privacy")) {
       response = await handleAuth(baseRequest, env);
     }
     if (!response) {
