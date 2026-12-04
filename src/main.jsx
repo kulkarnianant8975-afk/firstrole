@@ -747,6 +747,31 @@ function App() {
           )}
           {(page === "discover" || page === "saved") && (
             <>
+              {isStudent && page === "discover" && (
+                <div className="stats-grid">
+                  <Stat
+                    label="Verified fresher jobs"
+                    value={data.jobs.length}
+                    icon={ShieldCheck}
+                    note="Official source + 0-exp verified"
+                    color="green"
+                  />
+                  <Stat
+                    label="Saved shortlist"
+                    value={data.saved.length}
+                    icon={Bookmark}
+                    note="Your bookmarked openings"
+                    onClick={() => navigate("saved")}
+                  />
+                  <Stat
+                    label="Your track focus"
+                    value={preferences.track || "All 4 tracks"}
+                    icon={Briefcase}
+                    note={preferences.location || "All India locations"}
+                    onClick={openPreferences}
+                  />
+                </div>
+              )}
               {isStaff && page === "discover" && (
                 <div className="stats-grid">
                   <Stat
@@ -970,6 +995,8 @@ function App() {
                       action={
                         page === "saved"
                           ? "Explore jobs"
+                          : isStudent && data.jobs.length === 0
+                            ? "Set job preferences"
                           : data.jobs.length > 0 && (search ||
                               track !== "All roles" ||
                               location !== "All locations")
@@ -985,6 +1012,8 @@ function App() {
                       onAction={() =>
                         page === "saved"
                           ? navigate("discover")
+                          : isStudent && data.jobs.length === 0
+                            ? openPreferences()
                           : search ||
                               track !== "All roles" ||
                               location !== "All locations"
