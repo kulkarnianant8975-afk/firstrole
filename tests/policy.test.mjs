@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assess, visible, roleFor, MAX_AGE } from "../server/policy.mjs";
+import { assess, visible, roleFor, outsideTracks, MAX_AGE, LEAD_MAX_AGE } from "../server/policy.mjs";
 const now = 1800000000000;
 const good = () => ({
   title: "Java Developer",
@@ -33,7 +33,8 @@ for (const [name, change] of Object.entries({
   );
 for (const text of [
   "0–2 years of experience",
-  "0 to 1 years experience",
+  "0-3 yrs experience",
+  "0–12 months of experience",
   "Minimum 2 years of experience",
   "one year of professional experience",
   "6 months of work experience",
@@ -128,3 +129,47 @@ for (const [title, track] of [
 ])
   test("engineering title keeps its track: " + title, () =>
     assert.equal(roleFor(title, "Java"), track));
+for (const phrase of ["Experience: 0-1 years.", "0 to 1 years experience", "0–1 yrs of work experience"])
+  test("0–1 years counts as fresher-eligible: " + phrase, () =>
+    assert.equal(
+      assess({ ...good(), description: "Full-time India role. Java and SQL. " + phrase }, now).status,
+      "verified",
+    ));
+const lead = () => ({
+  title: "Software Engineer",
+  company: "Example Startup",
+  track: "Java Developer",
+  description: "Software Engineer Example Startup Pune",
+  discoveryUrl: "https://www.linkedin.com/jobs/view/123/",
+  official: false,
+  reviewTier: "staff-checked",
+  leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: true },
+  staffCheckedAt: now,
+  checkedAt: now,
+  status: "verified",
+});
+test("a staff-checked lead with all four checks is shown with its own label", () => {
+  const decision = assess(lead(), now);
+  assert.equal(decision.status, "verified");
+  assert.equal(decision.reviewTier, "staff-checked");
+  assert.equal(visible(lead(), now), true);
+});
+for (const [name, change] of Object.entries({
+  missingCheck: { leadChecks: { linkOpen: true, companyReal: true, fresher: true } },
+  notIndia: { leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: false } },
+  expired: { staffCheckedAt: now - LEAD_MAX_AGE - 1 },
+  noLink: { discoveryUrl: "" },
+  noTrack: { track: null },
+  experiencedSnippet: { description: "Software Engineer 2+ years of experience in Java" },
+  seniorTitle: { title: "Senior Software Engineer" },
+  internship: { title: "Software Engineer Intern" },
+  notStaffChecked: { reviewTier: undefined },
+}))
+  test("staff-checked lead is hidden when " + name, () =>
+    assert.equal(visible({ ...lead(), ...change }, now), false));
+for (const title of ["Hi Anant,", "33 new jobs match your preferences.", "Mechanical Design Engineer",
+  "HVAC Design Engineer", "Account Executive", "NVIDIA 2027 New College Graduate: GPU Architecture Engineering"])
+  test("not an IT job for the tracks: " + title, () => assert.equal(outsideTracks(title), true));
+for (const title of ["Software Engineer", "Associate Software Engineer", "Data Engineer", "SDE 1",
+  "Python Developer Trainee", "Junior Data Analyst"])
+  test("IT title worth a staff check: " + title, () => assert.equal(outsideTracks(title), false));

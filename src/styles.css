@@ -818,6 +818,13 @@ h1 {
   font-size: 7.5px;
   color: #a1b691;
 }
+.verified-strip.team-checked {
+  background: #f4f1e6;
+  color: #8a6d2f;
+}
+.verified-strip.team-checked > span {
+  color: #b39a63;
+}
 .job-bottom {
   display: flex;
   justify-content: space-between;
@@ -1744,6 +1751,21 @@ h1 {
   font-size: 11px;
   line-height: 1.9;
   color: #8ba06f;
+}
+.review-controls .lead-track {
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 6px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.review-controls select {
+  font: inherit;
+  font-weight: 400;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
 }
 .review-controls input {
   accent-color: #71954d;

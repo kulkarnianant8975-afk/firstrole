@@ -124,6 +124,17 @@ function matchesPreferences(job, preferences) {
     location.includes(preferences.location.toLowerCase())
   );
 }
+const staffChecked = (job) => job.reviewTier === "staff-checked";
+const experienceLabel = (job) =>
+  staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
+const applyLink = (job) =>
+  safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.discoveryUrl) : null);
+const leadCheckItems = [
+  ["linkOpen", "I opened the job link and it is still accepting applications."],
+  ["companyReal", "The company is real (website or company page checked)."],
+  ["fresher", "It is full-time and freshers or 0–1 years can apply."],
+  ["india", "The job location is in India (or remote from India)."],
+];
 const shortDate = (t) =>
   new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 let checkoutScript;
@@ -237,7 +248,9 @@ function App() {
     [reviewFilter, setReviewFilter] = useState("eligible"),
     [reviewQuery, setReviewQuery] = useState(""),
     [contactFilter, setContactFilter] = useState("all"),
-    [contactQuery, setContactQuery] = useState("");
+    [contactQuery, setContactQuery] = useState(""),
+    [leadTrack, setLeadTrack] = useState(""),
+    [leadChecks, setLeadChecks] = useState({});
   const runLock = useRef(false),
     mounted = useRef(true),
     toastTimer = useRef();
@@ -246,6 +259,10 @@ function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 6500);
   };
+  useEffect(() => {
+    setLeadTrack(selected?.track || "");
+    setLeadChecks({});
+  }, [selected?.id]);
   async function refresh() {
     try {
       const state = await api("/state");
@@ -452,6 +469,25 @@ function App() {
     } catch (e) {
       await refresh();
       setSelected(null);
+      tell(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function leadAction(job, action) {
+    if (!isStaff) return;
+    setBusy(true);
+    try {
+      const updated = await api(
+        `/jobs/${encodeURIComponent(job.id)}/${action}`,
+        action === "approve-lead"
+          ? { track: leadTrack, checks: leadChecks }
+          : { note: "" },
+      );
+      setSelected(updated);
+      await refresh();
+      tell(updated.reason);
+    } catch (e) {
       tell(e.message);
     } finally {
       setBusy(false);
@@ -1346,13 +1382,16 @@ function App() {
             const eligibleItems = data.review.filter((j) => j.eligibleForApproval);
             const heldItems = data.review.filter((j) => j.status !== "rejected" && !j.eligibleForApproval);
             const rejectedItems = data.review.filter((j) => j.status === "rejected");
+            const leadItems = data.review.filter((j) => j.leadReady);
             const activeTab =
               reviewFilter === "eligible" && !eligibleItems.length && data.review.length
-                ? "all"
+                ? leadItems.length ? "leads" : "all"
                 : reviewFilter;
             const pool =
               activeTab === "eligible"
                 ? eligibleItems
+                : activeTab === "leads"
+                  ? leadItems
                 : activeTab === "review"
                   ? heldItems
                   : activeTab === "rejected"
@@ -1375,8 +1414,9 @@ function App() {
                   <div>
                     <b>Verification &amp; Compliance Queue</b>
                     <p>
-                      Only roles passing official source ownership, India eligibility,
-                      and zero-experience checks can enter the student feed.
+                      Official jobs need source ownership, India eligibility and
+                      fresher checks. Jobs from LinkedIn, Naukri and other sites reach
+                      students only after a staff member checks them under "Leads to check".
                     </p>
                   </div>
                 </div>
@@ -1384,6 +1424,7 @@ function App() {
                   <div className="admin-tabs" style={{ marginBottom: 0 }}>
                     {[
                       ["eligible", `Ready to Publish (${eligibleItems.length})`],
+                      ["leads", `Leads to check (${leadItems.length})`],
                       ["review", `Needs Review (${heldItems.length})`],
                       ["rejected", `Excluded (${rejectedItems.length})`],
                       ["all", `All (${data.review.length})`],
@@ -2127,6 +2168,24 @@ function App() {
                 {date(selected.checkedAt)}
               </small>
             </div>
+            {staffChecked(selected) ? (
+            <div className="detail-section">
+              <h3>Checked by the placement team</h3>
+              {leadCheckItems.map(([key, label]) => (
+                <div className="check-row" key={key}>
+                  {selected.leadChecks?.[key] ? <CheckCircle2 size={17} style={{ color: "var(--green)" }} /> : <Clock size={17} />}
+                  <div>
+                    <span>{label}</span>
+                  </div>
+                </div>
+              ))}
+              <p className="muted" style={{ fontSize: 12 }}>
+                Posted on {selected.source || "a job site"}, not on an official company
+                careers system. Checked {selected.staffCheckedAt ? ago(selected.staffCheckedAt) : ""};
+                each check lasts 7 days.
+              </p>
+            </div>
+            ) : (
             <div className="detail-section">
               <h3>4-Step Verification Process</h3>
               {[
@@ -2165,6 +2224,7 @@ function App() {
                 </div>
               ))}
             </div>
+            )}
             <div className="detail-section">
               <h3>Skills & requirements</h3>
               <div className="small-tags">
@@ -2207,7 +2267,43 @@ function App() {
                   <ArrowUpRight size={15} />
                 </a>
               )}
-            {isStaff && selected.status !== "verified" && (
+            {isStaff && selected.status !== "verified" && !selected.official && selected.status !== "rejected" && (
+              <div className="review-controls">
+                <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+                  Open the job link above, then confirm each point. Students will see
+                  this job marked "Checked by placement team" for 7 days.
+                </p>
+                <label className="lead-track">
+                  Track
+                  <select value={leadTrack} onChange={(e) => setLeadTrack(e.target.value)}>
+                    <option value="">Choose a track</option>
+                    {tracks.map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+                {leadCheckItems.map(([key, label]) => (
+                  <label key={key}>
+                    <input
+                      type="checkbox"
+                      checked={leadChecks[key] === true}
+                      onChange={(e) => setLeadChecks((c) => ({ ...c, [key]: e.target.checked }))}
+                    />
+                    {label}
+                  </label>
+                ))}
+                <div>
+                  <button
+                    className="button primary"
+                    disabled={busy || !leadTrack || !leadCheckItems.every(([key]) => leadChecks[key])}
+                    onClick={() => leadAction(selected, "approve-lead")}
+                  >
+                    Publish as checked by placement team
+                  </button>
+                </div>
+              </div>
+            )}
+            {isStaff && selected.status !== "verified" && selected.official && (
               <div className="review-controls">
                 <label>
                   <input
@@ -2250,15 +2346,25 @@ function App() {
                   />
                   {data.saved.includes(selected.id) ? "Saved" : "Save job"}
                 </button>
-                {safeLink(selected.officialUrl) && (
+                {applyLink(selected) && (
                   <a
                     className="button primary"
-                    href={safeLink(selected.officialUrl)}
+                    href={applyLink(selected)}
                     target="_blank"
                     rel="noopener noreferrer"
                   >
-                    <ExternalLink size={16} /> Apply on employer site
+                    <ExternalLink size={16} />{" "}
+                    {staffChecked(selected) ? `Apply on ${selected.source || "job site"}` : "Apply on employer site"}
                   </a>
+                )}
+                {isStaff && staffChecked(selected) && (
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => leadAction(selected, "withdraw")}
+                  >
+                    Withdraw (job closed)
+                  </button>
                 )}
                 {isStaff && (
                   <button
@@ -2562,7 +2668,7 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
   const matchedSkills = jobSkills.filter((s) =>
     userSkills.some((u) => u.toLowerCase() === s.toLowerCase()),
   );
-  const applyHref = safeLink(job.officialUrl);
+  const applyHref = applyLink(job);
   return (
     <article className="job-card">
       <div className="job-top">
@@ -2592,7 +2698,7 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
       <div className="job-meta">
         <span>
           <Briefcase size={13} />
-          Full-time · 0 Yrs
+          Full-time · {experienceLabel(job)}
         </span>
         <i />
         {job.closingDate ? `Apply by ${job.closingDate}` : job.postedDate ? `Posted ${job.postedDate}` : job.mode || "India eligible"}
@@ -2612,10 +2718,10 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
           </span>
         )}
       </div>
-      <div className="verified-strip">
+      <div className={`verified-strip${staffChecked(job) ? " team-checked" : ""}`}>
         <ShieldCheck size={14} />
-        <b>Verified fresher</b>
-        <span>{applied ? "Applied" : "Official source checked"}</span>
+        <b>{staffChecked(job) ? "Checked by placement team" : "Verified on company site"}</b>
+        <span>{applied ? "Applied" : staffChecked(job) ? `Posted on ${job.source || "a job site"}` : "Official source checked"}</span>
       </div>
       <div className="job-bottom">
         <span>

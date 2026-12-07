@@ -1,4 +1,4 @@
-import { plain, roleFor } from "./policy.mjs";
+import { plain, roleFor, outsideTracks } from "./policy.mjs";
 
 export function canonicalJobURL(raw) {
   try {
@@ -47,6 +47,8 @@ function exclusion(lead) {
     )
   )
     return "Alert title indicates an experienced role or internship.";
+  if (outsideTracks(lead.title))
+    return "The title is outside the four IT tracks.";
   const range = lead.url.match(/-(\d+)-to-(\d+)-years-/);
   if (range && Number(range[1]) > 0)
     return "The job-alert URL specifies required experience above zero.";
@@ -58,6 +60,9 @@ function exclusion(lead) {
     return "The alert location is outside India.";
   return null;
 }
+// Greeting, header and footer lines LinkedIn puts around the job cards.
+const alertChrome =
+  /^(?:hi|hello|dear)\b|^\d+\s+new jobs?\b|^a new job matches\b|^new jobs from your\b|^expand your search\b|^apply now$|^easy apply$|^promoted$|^edit alert\b|^see all jobs\b|^jobs you may be interested|^view job\b|^unsubscribe\b|^manage (?:job )?alerts?\b|https?:\/\//i;
 export function extractJobAlerts(messages) {
   const byURL = new Map();
   let ignoredMessages = 0;
@@ -100,7 +105,8 @@ export function extractJobAlerts(messages) {
             (s) =>
               s &&
               !s.startsWith("Your job alert for") &&
-              !/connections?$|actively hiring|Apply with resume/i.test(s),
+              !/connections?$|actively hiring|Apply with resume/i.test(s) &&
+              !alertChrome.test(s),
           );
         add(match[1], lines[0], lines[1], lines[2]);
       }

@@ -641,6 +641,18 @@ function indexedIdentity(rawTitle) {
   };
 }
 
+// Course sellers, coaching institutes and blogs rank highly for "fresher" searches
+// but advertise training, not vacancies.
+const courseSiteHost =
+  /(?:academy|institute|training|school|learn|skill|course|codemy|tutor|classes|coaching|bootcamp)|(?:^|\.)(?:upgrad\.com|intellipaat\.com|guvi\.in|simplilearn\.com|analytixlabs\.co\.in|imarticus\.org|nxtwave\.in|codegnan\.com|4achievers\.com|fita\.in|acte\.in|ethans\.co\.in|igmguru\.com|qedgetech\.com|aimoretechnologies\.com|dev\.to|intervue\.io|mocklingo\.com|interviewquestions\.guru|collegedunia\.com)$/i;
+export function isCourseSite(url) {
+  try {
+    return courseSiteHost.test(new URL(url).hostname);
+  } catch {
+    return true;
+  }
+}
+
 const atsRoleKeywords = {
   "Java Developer": '("Java" OR "Backend" OR "Software Engineer")',
   "Python Developer": '("Python" OR "Backend" OR "Software Engineer")',
@@ -658,7 +670,7 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
     : '(fresher OR "fresh graduate" OR "0 years" OR "no experience" OR "entry level" OR trainee)';
   const query = isATS
     ? `${language} ${eligibility} site:${scope.domain}`
-    : `${language} ${eligibility} India` +
+    : `${language} ${eligibility} India -course -training -institute -certification` +
       (scope.region ? " " + scope.region : "") + (scope.domain ? " site:" + scope.domain : "");
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
   const params = new URLSearchParams({
@@ -678,7 +690,7 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
   const jobs = [];
   const seen = new Set();
   for (const r of data.web?.results || []) {
-    if (!validHTTPS(r.url)) continue;
+    if (!validHTTPS(r.url) || isCourseSite(r.url)) continue;
     const identity = indexedIdentity(r.title);
     const isPortal = /(^|\.)(linkedin\.com|naukri\.com)$/i.test(new URL(r.url).hostname);
     const sourceUrl = isPortal ? canonicalJobURL(r.url) : r.url;

@@ -87,3 +87,28 @@ test("Internshala, Foundit and Wellfound alerts canonicalize cleanly", () => {
   assert.equal(res.leads[0].track, "Python Developer");
   assert.equal(res.leads[0].company, "Example Labs");
 });
+test("LinkedIn greeting and header lines are not read as jobs, and non-IT titles are excluded", () => {
+  const text = [
+    "Hi Anant,",
+    "33 new jobs match your preferences.",
+    "Software Engineer",
+    "Example Startup",
+    "Pune, Maharashtra, India",
+    "View job: https://www.linkedin.com/comm/jobs/view/111/?trackingId=x",
+    "----------------------------------------",
+    "Mechanical Design Engineer",
+    "Example Motors",
+    "Chennai",
+    "View job: https://www.linkedin.com/comm/jobs/view/222/",
+    "----------------------------------------",
+    "Expand your search",
+    "Edit alert https://www.linkedin.com/jobs/jam/manage/1",
+  ].join("\n");
+  const { leads } = extractJobAlerts([{ id: "m1", from: "LinkedIn <jobalerts-noreply@linkedin.com>", text }]);
+  assert.deepEqual(leads.map((l) => [l.title, l.company, l.location]), [
+    ["Software Engineer", "Example Startup", "Pune, Maharashtra, India"],
+    ["Mechanical Design Engineer", "Example Motors", "Chennai"],
+  ]);
+  assert.equal(leads[0].discoveryExclusion, null);
+  assert.equal(leads[1].discoveryExclusion, "The title is outside the four IT tracks.");
+});

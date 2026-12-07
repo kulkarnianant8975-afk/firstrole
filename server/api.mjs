@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, TRACKS, MAX_AGE } from "./policy.mjs";
+import { assess, visible, outsideTracks, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -375,10 +375,11 @@ export async function handleAPI(request, env) {
       if (cursor && (separator < 1 || !Number.isSafeInteger(checkedAt) || !jobId || jobId.length > 250))
         throw err("Invalid jobs cursor.");
       const now = Date.now();
+      // Staff-checked jobs last 7 days; visible() applies each tier's own limit.
       const rows = await all(db, `SELECT * FROM jobs WHERE status='verified' AND checked_at>=?
         AND (checked_at<? OR (checked_at=? AND id>?))
         AND (? IS NULL OR json_extract(payload,'$.track')=?)
-        ORDER BY checked_at DESC, id ASC LIMIT ?`, now - MAX_AGE, checkedAt, checkedAt, jobId,
+        ORDER BY checked_at DESC, id ASC LIMIT ?`, now - LEAD_MAX_AGE, checkedAt, checkedAt, jobId,
         track, track, rawLimit + 1);
       const page = rows.slice(0, rawLimit);
       const last = page.at(-1);
@@ -415,9 +416,9 @@ export async function handleAPI(request, env) {
     if (path === "/api/state" && request.method === "GET") {
       const [rows, reviewRows, runs, saved, contacts, refs, coverage] = await Promise.all([
         all(db, "SELECT * FROM jobs WHERE status='verified' AND checked_at>=? ORDER BY checked_at DESC LIMIT 500",
-          Date.now() - MAX_AGE),
+          Date.now() - LEAD_MAX_AGE),
         staff ? all(db, "SELECT * FROM jobs WHERE status<>'verified' OR checked_at<? ORDER BY checked_at DESC LIMIT 500",
-          Date.now() - MAX_AGE) : [],
+          Date.now() - LEAD_MAX_AGE) : [],
         all(
           db,
           "SELECT * FROM runs WHERE owner=? OR owner=? ORDER BY created_at DESC LIMIT 20",
@@ -444,11 +445,18 @@ export async function handleAPI(request, env) {
               ? {
                   ...j,
                   status: "review",
-                  reason:
-                    "Evidence is older than 24 hours. Recheck before showing to students.",
+                  reason: j.reviewTier === "staff-checked"
+                    ? assess(j).reason
+                    : "Evidence is older than 24 hours. Recheck before showing to students.",
                 }
               : j,
-          ),
+          )
+          .map((j) => ({
+            ...j,
+            // A job from LinkedIn, Naukri or the web that staff can check by hand.
+            leadReady: !j.official && j.status !== "rejected" &&
+              validHTTPS(j.discoveryUrl) && !outsideTracks(j.title),
+          })),
         runs: (staff ? runs : []).map((r) => ({
           ...decode(r),
           status: r.status,
@@ -525,6 +533,52 @@ export async function handleAPI(request, env) {
         .bind(advance[1], owner).first();
       if (!row) throw err("Search not found.", 404);
       return json(await advanceRun(db, env, row));
+    }
+    const leadAction = path.match(/^\/api\/jobs\/(.+)\/(approve-lead|withdraw)$/);
+    if (leadAction && request.method === "POST") {
+      const id = decodeURIComponent(leadAction[1]),
+        previous = await jobRow(db, id),
+        old = decode(previous);
+      if (old.official)
+        throw err("Official vacancies are published with Review & publish, not as checked leads.", 409);
+      const body = await request.json();
+      let fresh;
+      if (leadAction[2] === "approve-lead") {
+        const checks = body.checks || {};
+        if (!TRACKS.includes(body.track))
+          throw err("Choose the track this job belongs to.");
+        if (!validHTTPS(old.discoveryUrl))
+          throw err("This lead has no working job link to check.", 409);
+        const now = Date.now();
+        fresh = {
+          ...old,
+          track: body.track,
+          reviewTier: "staff-checked",
+          leadChecks: {
+            linkOpen: checks.linkOpen === true,
+            companyReal: checks.companyReal === true,
+            fresher: checks.fresher === true,
+            india: checks.india === true,
+          },
+          indiaEligible: checks.india === true,
+          active: checks.linkOpen === true,
+          staffCheckedAt: now,
+          checkedAt: now,
+          reviewedBy: owner,
+        };
+      } else {
+        if (old.reviewTier !== "staff-checked")
+          throw err("Only jobs checked by the placement team can be withdrawn here.", 409);
+        const { reviewTier, leadChecks, staffCheckedAt, ...rest } = old;
+        fresh = { ...rest, active: false, checkedAt: Date.now() };
+      }
+      const decision = assess(fresh);
+      fresh = { ...fresh, ...decision, eligibleForApproval: undefined };
+      if (leadAction[2] === "withdraw")
+        fresh.reason = "Withdrawn by staff. " + (typeof body.note === "string" ? body.note.slice(0, 200) : "");
+      if (!(await replaceJob(db, fresh, previous)))
+        throw err("Another review updated this job. Refresh and try again.", 409);
+      return json(fresh);
     }
     const check = path.match(/^\/api\/jobs\/(.+)\/(recheck|approve)$/);
     if (check && request.method === "POST") {

@@ -47,7 +47,7 @@ export function roleFor(title, description = "") {
 // Each phrase must state fresher eligibility on its own. Bare mentions such as
 // "new graduates" or "for freshers" also appear in senior and negated text.
 const zero =
-  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience)\b/i;
+  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
 // Accept unambiguous calendar dates from official listing text only.
 export function postingDates(description) {
   function extract(label) {
@@ -72,6 +72,63 @@ export function postingDates(description) {
     closingDate: closing.value,
     dateConflict: posted.conflict || opening.conflict || closing.conflict ||
       Boolean(opening.value && closing.value && opening.value > closing.value),
+  };
+}
+
+// "0–1 years" is the usual Indian way to say freshers can apply. Wider ranges
+// such as 0–2 years stay held.
+const zeroToOne = /\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi;
+// Fail closed on ranges, contradictory clauses, written numbers and months.
+// Human review cannot override these rules.
+function experienceConflict(text) {
+  const t = text.replace(zeroToOne, " zerotoone ");
+  const numeric =
+    /\b(?:[1-9]\d*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d*|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d*\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
+  if (numeric.test(t))
+    return "Experience requirements or a mixed range need review; hidden from students.";
+  const experienceText = t.replace(
+    /\bno\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary)\b/gi,
+    "",
+  );
+  if (
+    /\b(?:must|required|mandatory)\b.{0,50}\b(?:prior|previous|professional|industry|commercial|hands.on|internship)\s+experience\b|\b(?:prior|previous|professional|industry|commercial|internship)\s+experience\b.{0,40}\b(?:must|required|mandatory)\b/i.test(
+      experienceText,
+    )
+  )
+    return "A mandatory experience condition may conflict with fresher eligibility.";
+  return null;
+}
+
+// Titles worth a staff check: IT work in or near the four tracks, never
+// mechanical, sales or hardware roles that share words like "engineer".
+const itTitle =
+  /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|sql|trainee|graduate engineer|associate engineer)\b/i;
+const notItTitle =
+  /\b(?:mechanical|civil|electrical|hvac|chassis|structural|automotive|piping|plumbing|cad|catia|solidworks|manufacturing|production|maintenance|site engineer|sales|account executive|marketing|clearance|handler|animator|artist|game|gpu|hardware|vlsi|rtl|emulation|embedded|firmware|asic|analog|rf|teacher|trainer|recruit\w*)\b/i;
+export function outsideTracks(title = "") {
+  return !itTitle.test(title) || notItTitle.test(title);
+}
+
+export const LEAD_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const LEAD_CHECKS = ["linkOpen", "companyReal", "fresher", "india"];
+// Jobs from LinkedIn, Naukri and similar sites have no official board to
+// recheck, so a staff member confirms them by hand and the check lasts 7 days.
+function staffCheckedLead(job, t, now) {
+  if (!LEAD_CHECKS.every((check) => job.leadChecks?.[check] === true))
+    return { status: "review", reason: "Staff must confirm the link, company, fresher eligibility and India location." };
+  if (!/^https:\/\//.test(job.discoveryUrl || ""))
+    return { status: "review", reason: "A working job link is required." };
+  if (!Number.isFinite(job.staffCheckedAt) || now - job.staffCheckedAt > LEAD_MAX_AGE ||
+      job.staffCheckedAt > now + 60000)
+    return { status: "review", reason: "The staff check is older than 7 days. Open the job link again and re-approve." };
+  if (!TRACKS.includes(job.track))
+    return { status: "rejected", reason: "The role is outside the four selected IT tracks." };
+  const conflict = t && experienceConflict(t);
+  if (conflict) return { status: "review", reason: conflict };
+  return {
+    status: "verified",
+    reviewTier: "staff-checked",
+    reason: "Checked by the placement team: link open, real company, fresher-friendly, India.",
   };
 }
 
@@ -106,6 +163,8 @@ export function assess(job, now = Date.now()) {
     return { status: "rejected", reason: "The published application deadline has passed." };
   if (job.openingDate && job.openingDate > today)
     return { status: "review", reason: "Applications have not opened yet." };
+  if (!job.official && job.reviewTier === "staff-checked")
+    return staffCheckedLead(job, t, now);
   if (
     !job.official ||
     !job.sourceLinked ||
@@ -144,29 +203,8 @@ export function assess(job, now = Date.now()) {
       status: "review",
       reason: "Full-time employment is not explicit in the source.",
     };
-  // Fail closed on ranges, contradictory clauses, written numbers and months. Human review cannot override these rules.
-  const numeric =
-    /\b(?:[1-9]\d*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d*|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d*\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
-  if (numeric.test(t))
-    return {
-      status: "review",
-      reason:
-        "Experience requirements or a mixed range need review; hidden from students.",
-    };
-  const experienceText = t.replace(
-    /\bno\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary)\b/gi,
-    "",
-  );
-  if (
-    /\b(?:must|required|mandatory)\b.{0,50}\b(?:prior|previous|professional|industry|commercial|hands.on|internship)\s+experience\b|\b(?:prior|previous|professional|industry|commercial|internship)\s+experience\b.{0,40}\b(?:must|required|mandatory)\b/i.test(
-      experienceText,
-    )
-  )
-    return {
-      status: "review",
-      reason:
-        "A mandatory experience condition may conflict with fresher eligibility.",
-    };
+  const conflict = experienceConflict(t);
+  if (conflict) return { status: "review", reason: conflict };
   const match = t.match(zero)?.[0] ||
     (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null);
   if (!match)

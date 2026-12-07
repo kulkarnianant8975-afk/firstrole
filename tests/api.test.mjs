@@ -522,3 +522,55 @@ test("FIRSTROLE_AUTO_APPROVE_OFFICIAL=1 auto-publishes eligible official jobs wh
   assert.equal(studentState.jobs.length, 1);
   assert.equal(studentState.jobs[0].title, "Python Developer");
 });
+
+test("staff can publish a checked LinkedIn lead with its own label and withdraw it", async () => {
+  const d = db();
+  const lead = { id: "lead-1", title: "Software Engineer", company: "Example Startup", track: null,
+    description: "Software Engineer Example Startup Pune", discoveryUrl: "https://www.linkedin.com/jobs/view/123/",
+    source: "www.linkedin.com", location: "Pune", official: false, active: false, status: "review",
+    checkedAt: Date.now() - 1000, reason: "Employer identity and its official careers URL need confirmation." };
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(lead.id, lead.status, lead.checkedAt, JSON.stringify(lead));
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner" };
+  subscribe(d, "student");
+  const checks = { linkOpen: true, companyReal: true, fresher: true, india: true };
+
+  const staffState = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(staffState.review.find((j) => j.id === "lead-1").leadReady, true);
+  assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks }, "student"), env)).status, 403);
+  assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Cooking", checks }), env)).status, 400);
+
+  const partial = await (await handleAPI(req("/jobs/lead-1/approve-lead",
+    { track: "Java Developer", checks: { ...checks, india: false } }), env)).json();
+  assert.equal(partial.status, "review");
+  assert.equal((await (await handleAPI(req("/state", undefined, "student"), env)).json()).jobs.length, 0);
+
+  const approved = await (await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks }), env)).json();
+  assert.equal(approved.status, "verified");
+  assert.equal(approved.reviewTier, "staff-checked");
+  assert.equal(approved.reviewedBy, "owner");
+  const student = await (await handleAPI(req("/state", undefined, "student"), env)).json();
+  assert.deepEqual(student.jobs.map((j) => [j.id, j.reviewTier, j.track]), [["lead-1", "staff-checked", "Java Developer"]]);
+  const page = await (await handleAPI(req("/jobs?track=Java%20Developer", undefined, "student"), env)).json();
+  assert.equal(page.jobs.length, 1);
+
+  // A later alert for the same job does not undo the staff check.
+  const { collectLeads } = await import("../server/collection.mjs");
+  await collectLeads(d, [], [{ url: lead.discoveryUrl, title: lead.title, company: lead.company, location: "Pune" }]);
+  assert.equal((await (await handleAPI(req("/state", undefined, "student"), env)).json()).jobs.length, 1);
+
+  const withdrawn = await (await handleAPI(req("/jobs/lead-1/withdraw", { note: "Position closed." }), env)).json();
+  assert.equal(withdrawn.status, "review");
+  assert.match(withdrawn.reason, /Withdrawn by staff\. Position closed\./);
+  assert.equal((await (await handleAPI(req("/state", undefined, "student"), env)).json()).jobs.length, 0);
+});
+
+test("official vacancies cannot be published through the checked-lead shortcut", async () => {
+  const d = db();
+  const job = { id: "official-1", title: "Java Developer", company: "Example", official: true,
+    discoveryUrl: "https://boards.greenhouse.io/example/jobs/1", status: "review", checkedAt: Date.now() };
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner" };
+  const response = await handleAPI(req("/jobs/official-1/approve-lead",
+    { track: "Java Developer", checks: { linkOpen: true, companyReal: true, fresher: true, india: true } }), env);
+  assert.equal(response.status, 409);
+});
