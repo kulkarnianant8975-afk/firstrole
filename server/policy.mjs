@@ -116,7 +116,7 @@ const experiencedTitle =
   /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b|\b(?:engineer|developer|analyst|scientist|sde)\s*(?:ii|iii|iv|[2-9])\b/i;
 // Search results for fresher keywords are often guides, salary pages and listicles.
 const articleTitle =
-  /\b(?:how to|salary|salaries|resume|cv format|interview questions|roadmap|guide|tips|training|course|certification|learning path|career path|become an?|what is|syllabus|companies hiring|top \d+|\d+\+?\s+(?:\w+\s+){0,3}jobs)\b|\?/i;
+  /\b(?:how to|salary|salaries|resume|cv format|interview questions|roadmap|guide|tips|training|course|certification|learning path|career path|become an?|what is|syllabus|companies hiring|top|vacancies|jobs\s+(?:in|for)|fresher jobs|skills (?:do|you)|^(?:what|which|why|where)|\d+\+?\s+(?:\w+\s+){0,3}jobs)\b|\?/i;
 // A range above "0–1 years" written into the title, e.g. "0 to 2 years of experience".
 const experienceInTitle = /\b(?:0\s*(?:[-–—]|to)\s*(?:[2-9]|1\d)|[1-9]\d*\s*\+?\s*(?:[-–—]|to)?\s*\d*)\s*(?:years?|yrs?)\b/i;
 // Why a lead from a job alert or web search should not reach the staff queue.

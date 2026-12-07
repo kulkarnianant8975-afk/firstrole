@@ -201,3 +201,9 @@ for (const title of ["How to Become a Data Analyst in India in 2027 ?", "Data An
     assert.notEqual(leadExclusion({ title, location: "" }), null));
 for (const title of ["Data Analyst - Fresher", "Custom Software Engineer", "Java Developer (0-1 years)", "Python Developer 2026 batch"])
   test("vacancy title stays a lead: " + title, () => assert.equal(leadExclusion({ title, location: "Pune" }), null));
+for (const title of ["Data Analytics Fresher Jobs - Find 59 Vacancies in Dec 2026", "Data Science Jobs in Delhi - 165 Vacancies in Nov 2026",
+  "What Skills Do You Need for a Job in AI and Data Science", "Python Developer Jobs in November 2026 (9+ New) | HireDoor",
+  "Top Data Science Jobs in Hyderabad for Freshers & Professionals - Skillfloor"])
+  test("job-listing page is not a lead: " + title, () => assert.notEqual(leadExclusion({ title, location: "" }), null));
+for (const title of ["Junior Developer / Developer Trainee (Python & Django) Jobs at IVBM Pvt Ltd", "Zensar junior Python developer 2026"])
+  test("single vacancy page stays a lead: " + title, () => assert.equal(leadExclusion({ title, location: "" }), null));
