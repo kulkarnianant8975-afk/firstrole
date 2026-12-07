@@ -660,7 +660,8 @@ const atsRoleKeywords = {
   "Data Analyst": '("Data Analyst" OR "Business Intelligence" OR "Analytics")',
 };
 
-export async function discoverWeb(track, key, companies = [], scope = {}) {
+// The exact search a discovery task sends, so callers can budget and deduplicate it.
+export function webSearchParams(track, scope = {}) {
   const isATS = /^(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|apply\.workable\.com|jobs\.ashbyhq\.com|jobs\.smartrecruiters\.com)$/.test(scope.domain || "");
   const language = isATS
     ? atsRoleKeywords[track]
@@ -672,7 +673,6 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
     ? `${language} ${eligibility} site:${scope.domain}`
     : `${language} ${eligibility} India -course -training -institute -certification` +
       (scope.region ? " " + scope.region : "") + (scope.domain ? " site:" + scope.domain : "");
-  const url = new URL("https://api.search.brave.com/res/v1/web/search");
   const params = new URLSearchParams({
     q: query,
     count: "20",
@@ -681,7 +681,12 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
   });
   if (Number.isInteger(scope.offset) && scope.offset > 0)
     params.set("offset", String(scope.offset));
-  url.search = params;
+  return params;
+}
+
+export async function discoverWeb(track, key, companies = [], scope = {}) {
+  const url = new URL("https://api.search.brave.com/res/v1/web/search");
+  url.search = webSearchParams(track, scope);
   const data = JSON.parse(
     await read(url.href, {
       headers: { "X-Subscription-Token": key, Accept: "application/json" },

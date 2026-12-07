@@ -15,6 +15,7 @@
     "jobs:ingest": "node --env-file-if-exists=.env scripts/ingest-leads.mjs",
     "jobs:email-import": "node scripts/import-email-alerts.mjs",
     "jobs:worker": "node --env-file-if-exists=.env scripts/daily-search.mjs --worker",
+    "db:backup": "node scripts/backup.mjs",
     "jobs:benchmark": "node --env-file-if-exists=.env scripts/verification-benchmark.mjs"
   },
   "dependencies": {

@@ -151,8 +151,10 @@ test("site names in titles are ignored and the lead's own page is read first", a
     "https://jobfound.org/python-developer-kipplo": posting({ title: "Python Developer",
       hiringOrganization: { name: "Kipplo" }, description: "Full-time. 1-3 years of experience with Django." }),
   });
-  await researchLeads(d, env, { pause: 0 });
-  assert.match(searches[0], /^"Python Developer"/);
+  const counts = await researchLeads(d, env);
+  // The lead's own page settled it, so no paid search was spent.
+  assert.deepEqual(searches, []);
+  assert.deepEqual([counts.freeReads, counts.searches], [1, 0]);
   assert.equal(row(d, "l7").status, "rejected");
   assert.equal(row(d, "l7").research.evidenceUrl, "https://jobfound.org/python-developer-kipplo");
 });
@@ -179,4 +181,35 @@ test("a trainee description with a training period is kept for staff, not reject
   assert.equal(row(d, "l8").status, "review");
   assert.equal(row(d, "l8").research.outcome, "needs-staff");
   assert.match(row(d, "l8").research.note, /needs a person to read it/);
+});
+
+test("duplicate leads share one search, and the daily budget defers the rest without marking them", async (t) => {
+  const d = db();
+  for (const id of ["a1", "a2", "a3"])
+    lead(d, { id, title: "Custom Software Engineer", company: "Accenture in India" });
+  lead(d, { id: "b1", title: "Data Analyst", company: "Other Co" });
+  lead(d, { id: "c1", title: "Python Developer", company: "Third Co" });
+  const searches = web(t, [], {});
+  const counts = await researchLeads(d, { ...env, FIRSTROLE_RESEARCH_SEARCHES_PER_DAY: "2" });
+  assert.equal(searches.length, 2);
+  assert.equal(searches.filter((q) => q.includes("Custom Software Engineer")).length <= 1, true);
+  const researched = ["a1", "a2", "a3", "b1", "c1"].filter((id) => row(d, id).research);
+  const deferred = ["a1", "a2", "a3", "b1", "c1"].filter((id) => !row(d, id).research);
+  assert.equal(counts.searches, 2);
+  assert.equal(researched.length + deferred.length, 5);
+  assert.ok(deferred.length >= 1);
+  // Grouped leads are settled together.
+  assert.equal(new Set(["a1", "a2", "a3"].map((id) => Boolean(row(d, id).research))).size, 1);
+  // A new day brings a fresh budget for what was deferred.
+  const later = await researchLeads(d, { ...env, FIRSTROLE_RESEARCH_SEARCHES_PER_DAY: "2" },
+    { now: Date.now() + 24 * 60 * 60 * 1000 });
+  assert.ok(later.researched >= 1);
+});
+
+test("leads older than two weeks are not researched", async (t) => {
+  const d = db();
+  lead(d, { id: "old1", title: "Java Developer", company: "Old Co", checkedAt: Date.now() - 15 * 24 * 60 * 60 * 1000 });
+  const searches = web(t, [], {});
+  const counts = await researchLeads(d, env);
+  assert.deepEqual([searches.length, counts.researched], [0, 0]);
 });

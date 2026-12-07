@@ -7,6 +7,7 @@ import { fetchPublicFeedLeads, registry } from "../server/providers.mjs";
 import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
+import { backupDaily } from "./backup.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -69,10 +70,12 @@ do {
       }
     }
 
-    // Look up leads that carry only a title and company before the source scan.
-    const research = await researchLeads(env.DB, env, {
-      limit: Number(env.FIRSTROLE_RESEARCH_PER_RUN) || 25,
-    }).catch((error) => ({ error: error.message }));
+    const backup = await backupDaily({ keep: Number(env.FIRSTROLE_BACKUP_DAYS) || 14 })
+      .catch((error) => ({ error: error.message }));
+    if (!backup.skipped) console.log(JSON.stringify({ backup }));
+
+    // Look up leads that carry only a title and company; the daily search budget limits it.
+    const research = await researchLeads(env.DB, env).catch((error) => ({ error: error.message }));
     if (!research.skipped) console.log(JSON.stringify({ research }));
 
     let finalResult = null;

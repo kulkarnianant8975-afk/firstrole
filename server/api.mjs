@@ -4,11 +4,15 @@ import {
   registry,
   discoverCompany,
   discoverWeb,
+  webSearchParams,
   inspectOne,
   inspectATSRequisition,
   read,
 } from "./providers.mjs";
 import { recheckOfficialPage } from "./lead-research.mjs";
+import { spendSearch, searchUsage } from "./search-budget.mjs";
+// The same discovery query returns mostly the same results within a day.
+const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
 const json = (body, status = 200) =>
   Response.json(body, {
@@ -65,14 +69,17 @@ async function trackCoverage(db, now) {
   return TRACKS.map(track => rows.find(row => row.track === track) ||
     { track, leads: 0, matched: 0, held: 0, rejected: 0, verified: 0 });
 }
-function connection(env) {
+function connection(env, usage) {
   const count = registry(env).length;
+  const searches = usage
+    ? ` Searches today: discovery ${usage.discovery.today}/${usage.discovery.limit}, research ${usage.research.today}/${usage.research.limit}; ${usage.discovery.last30Days + usage.research.last30Days} in the last 30 days.`
+    : "";
   return [
     {
       id: "web",
       name: "Web discovery",
       detail: env.BRAVE_SEARCH_API_KEY
-        ? "Admin-connected index search across LinkedIn, Naukri and public career pages; search coverage is still partial."
+        ? "Admin-connected index search across LinkedIn, Naukri and public career pages; search coverage is still partial." + searches
         : "Requires an administrator-configured backend search provider. Students do not enter provider keys.",
       state: env.BRAVE_SEARCH_API_KEY ? "Configured" : "Not connected",
     },
@@ -205,6 +212,14 @@ async function executeTask(db, env, task) {
         reason: "Daily recheck failed. " + error.message }, previous);
       throw error;
     }
+  }
+  if (task.type === "web") {
+    const ticket = await spendSearch(db, env, "discovery", webSearchParams(task.track, task).toString(),
+      { repeatWithinMs: REPEAT_SEARCH_MS });
+    if (!ticket.ok)
+      return { jobs: [], coverage: ticket.reason === "repeat"
+        ? "Skipped: this exact search already ran in the last 20 hours."
+        : "Skipped: today's discovery search budget is used up." };
   }
   const result = task.type === "web"
     ? await discoverWeb(task.track, env.BRAVE_SEARCH_API_KEY, registry(env), task)
@@ -439,6 +454,7 @@ export async function handleAPI(request, env) {
         ),
         staff ? trackCoverage(db, Date.now()) : [],
       ]);
+      const usage = staff ? await searchUsage(db, env) : null;
       const jobs = rows.map(decode);
       const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
       const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
@@ -481,7 +497,8 @@ export async function handleAPI(request, env) {
             return studentContact;
           }),
         referrals: staff ? refs.map(decode) : [],
-        connections: staff ? connection(env) : [],
+        connections: staff ? connection(env, usage) : [],
+        ...(staff ? { searchUsage: usage } : {}),
         ...(staff ? { coverage } : {}),
         user: {
           name: request.headers.get("oai-authenticated-user-name") ||

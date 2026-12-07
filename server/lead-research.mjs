@@ -24,8 +24,10 @@ export function requiredYears(text = "") {
 import { jobObjects, officialHTMLJob } from "./lead-intake.mjs";
 import { isCourseSite } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
+import { spendSearch } from "./search-budget.mjs";
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_PAGES = 4;
 const MAX_BYTES = 3_000_000;
 // Sites the agent cannot read or that hold no description of their own.
@@ -153,17 +155,12 @@ function evidenceSentence(text) {
 
 const knownCompany = (company) => company && company !== "Employer to confirm";
 
-export async function researchLead(lead, env) {
-  const city = String(lead.location || "").split(/[,|/]/)[0].replace(/\b(?:division|area|city|greater)\b/gi, "").trim();
-  const query = [`"${cleanTitle(lead.title)}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
-  const results = await search(query, env.BRAVE_SEARCH_API_KEY);
-  const readable = (url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname);
-  // The page the lead came from is the best first source when it can be read.
-  const pages = [...new Set([lead.discoveryUrl, ...results.map((result) => result.url)])]
-    .filter(readable)
-    .slice(0, MAX_PAGES);
-  let copy = null;
-  for (const address of pages) {
+// Reads the given pages until one settles the lead. A rejection or an official
+// posting settles it; a copy is remembered in state and the search goes on.
+async function examine(lead, addresses, state) {
+  for (const address of addresses) {
+    if (state.read.has(address) || state.read.size >= MAX_PAGES) continue;
+    state.read.add(address);
     let page;
     try {
       page = await readPage(address);
@@ -178,12 +175,12 @@ export async function researchLead(lead, env) {
     const host = new URL(page.url).hostname.replace(/^www\./, "");
     const asked = requiredYears(text);
     if (seniorTitle.test(posting.title) || asked)
-      return { outcome: "rejected", query, evidenceUrl: page.url, evidenceText: evidenceSentence(text),
+      return { outcome: "rejected", evidenceUrl: page.url, evidenceText: evidenceSentence(text),
         reason: `The agent read the full job description on ${host}: ` +
           (asked ? `it asks for ${asked}+ years of experience.` : "the full title is a senior role.") };
     const unclear = experienceConflict(text);
     if (unclear) {
-      copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host, unclear };
+      state.copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host, unclear };
       continue;
     }
     const company = knownCompany(lead.company) ? lead.company : posting.hiringOrganization?.name;
@@ -194,17 +191,38 @@ export async function researchLead(lead, env) {
         { company, careerUrl: new URL(page.url).origin + "/" },
         page.url, posting, Boolean(again) && JSON.stringify(again) === JSON.stringify(posting),
       );
-      return { outcome: "official", query, evidenceUrl: page.url, evidenceText: evidenceSentence(text),
+      return { outcome: "official", evidenceUrl: page.url, evidenceText: evidenceSentence(text),
         job: { ...job, provider: "official-page", discoveryUrl: lead.discoveryUrl } };
     }
-    copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host };
+    state.copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host };
   }
+  return null;
+}
+
+const readable = (url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname);
+
+// spend(query) reserves a paid search and returns false when the budget is used up.
+export async function researchLead(lead, env, spend = async () => true) {
+  const state = { copy: null, read: new Set() };
+  // The page the lead came from costs nothing to read and often settles it.
+  if (readable(lead.discoveryUrl)) {
+    const settled = await examine(lead, [lead.discoveryUrl], state);
+    if (settled) return { ...settled, searched: false };
+  }
+  const city = String(lead.location || "").split(/[,|/]/)[0].replace(/\b(?:division|area|city|greater)\b/gi, "").trim();
+  const query = [`"${cleanTitle(lead.title)}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
+  if (!(await spend(query))) return { outcome: "deferred", query };
+  const results = await search(query, env.BRAVE_SEARCH_API_KEY);
+  const settled = await examine(lead, results.map((result) => result.url).filter(readable), state);
+  if (settled) return { ...settled, query, searched: true };
+  const { copy } = state;
   return copy
-    ? { outcome: "needs-staff", query, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
+    ? { outcome: "needs-staff", query, searched: true, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
       reason: copy.unclear
         ? `The description on ${copy.host} needs a person to read it: ${copy.unclear}`
         : `A copy of this job on ${copy.host} shows no experience requirement. Check the original before publishing.` }
-    : { outcome: "not-found", query, reason: "The agent could not find this job's full description. Check it by hand." };
+    : { outcome: "not-found", query, searched: true,
+      reason: "The agent could not find this job's full description. Check it by hand." };
 }
 
 // Recheck for a job the agent found on an employer page that is not a configured source.
@@ -223,27 +241,56 @@ async function replacePayload(db, id, previousPayload, job) {
   return Boolean(result.meta.changes);
 }
 
-export async function researchLeads(db, env, { limit = 25, pause = 1100 } = {}) {
+// Leads for the same job at the same company are researched once.
+function groupKey(lead) {
+  return knownCompany(lead.company)
+    ? words(cleanTitle(lead.title)).join(" ") + "@" + words(lead.company).join(" ")
+    : lead.discoveryUrl;
+}
+
+export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now() } = {}) {
   if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
-  const now = Date.now();
   const rows = (await db.prepare(`SELECT * FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
     AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`).bind().all()).results;
-  const pending = rows
-    .map((row) => ({ row, lead: JSON.parse(row.payload) }))
-    .filter(({ lead }) => lead.reviewTier !== "staff-checked" && !leadExclusion(lead) &&
-      (!lead.research || now - lead.research.checkedAt > RETRY_MS))
-    .slice(0, limit);
-  const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0, errors: 0 };
-  for (const [index, { row, lead }] of pending.entries()) {
-    if (index) await new Promise((resolve) => setTimeout(resolve, pause));
+  const groups = new Map();
+  for (const row of rows) {
+    const lead = JSON.parse(row.payload);
+    if (lead.reviewTier === "staff-checked" || leadExclusion(lead)) continue;
+    if (lead.research && now - lead.research.checkedAt <= RETRY_MS) continue;
+    // Alerts older than two weeks have usually closed; they are not worth a search.
+    if (!Number.isFinite(lead.checkedAt) || now - lead.checkedAt > FRESH_MS) continue;
+    const key = groupKey(lead);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ row, lead });
+  }
+  const queue = [...groups.values()].slice(0, maxGroups);
+  const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
+    errors: 0, searches: 0, freeReads: 0, deferred: 0 };
+  let budgetUsed = false;
+  const spend = async (query) => {
+    if (budgetUsed) return false;
+    const ticket = await spendSearch(db, env, "research", query, { now });
+    if (!ticket.ok) budgetUsed = true;
+    else counts.searches++;
+    return ticket.ok;
+  };
+
+  async function settle(group) {
+    const [{ lead: first }] = group;
     let found;
     try {
-      found = await researchLead(lead, env);
+      found = await researchLead(first, env, spend);
     } catch (error) {
       found = { outcome: "error", reason: "Research failed: " + error.message };
       counts.errors++;
     }
-    counts.researched++;
+    // Over budget: leave the leads untouched so tomorrow's budget picks them up.
+    if (found.outcome === "deferred") {
+      counts.deferred += group.length;
+      return;
+    }
+    if (found.searched === false) counts.freeReads++;
+    counts.researched += group.length;
     const research = {
       checkedAt: Date.now(), outcome: found.outcome, query: found.query,
       evidenceUrl: found.evidenceUrl, evidenceText: found.evidenceText, note: found.reason,
@@ -260,19 +307,29 @@ export async function researchLeads(db, env, { limit = 25, pause = 1100 } = {}) 
           ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
           .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
       await recordSource(db, job.id, job.officialUrl, "official");
-      await recordSource(db, job.id, lead.discoveryUrl, lead.sourceKind || "indexed-web");
-      await db.prepare("DELETE FROM jobs WHERE id=? AND payload=?").bind(row.id, row.payload).run();
-      counts.official++;
+      for (const { row, lead } of group) {
+        await recordSource(db, job.id, lead.discoveryUrl, lead.sourceKind || "indexed-web");
+        await db.prepare("DELETE FROM jobs WHERE id=? AND payload=?").bind(row.id, row.payload).run();
+      }
+      counts.official += group.length;
       if (job.status === "verified") counts.published++;
-      continue;
+      return;
     }
-    const updated = found.outcome === "rejected"
-      ? { ...lead, research, status: "rejected", reason: found.reason }
-      : { ...lead, research };
-    await replacePayload(db, row.id, row.payload, updated);
-    if (found.outcome === "rejected") counts.rejected++;
-    else if (found.outcome === "needs-staff") counts.needsStaff++;
-    else if (found.outcome === "not-found") counts.notFound++;
+    for (const { row, lead } of group) {
+      const updated = found.outcome === "rejected"
+        ? { ...lead, research, status: "rejected", reason: found.reason }
+        : { ...lead, research };
+      await replacePayload(db, row.id, row.payload, updated);
+    }
+    if (found.outcome === "rejected") counts.rejected += group.length;
+    else if (found.outcome === "needs-staff") counts.needsStaff += group.length;
+    else if (found.outcome === "not-found") counts.notFound += group.length;
   }
+
+  // Pages and searches are network waits, so a few leads run side by side.
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (queue.length && !budgetUsed) await settle(queue.shift());
+  }));
+  counts.waiting = queue.reduce((total, group) => total + group.length, 0) + counts.deferred;
   return counts;
 }

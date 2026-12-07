@@ -90,3 +90,17 @@ export const subscriptions = sqliteTable(
   },
   (table) => [index("subscriptions_owner").on(table.owner, table.paidUntil)],
 );
+export const searchLog = sqliteTable(
+  "search_log",
+  {
+    id: integer("id").primaryKey(),
+    queryKey: text("query_key").notNull(),
+    kind: text("kind").notNull(),
+    query: text("query").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [
+    index("search_log_kind_created").on(table.kind, table.createdAt),
+    index("search_log_query_created").on(table.queryKey, table.createdAt),
+  ],
+);

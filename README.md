@@ -87,10 +87,18 @@ Search-index leads require an approved employer mapping and a subsequent officia
 ## Research agent
 
 Job alerts and search results usually carry only a title, a company and a city.
-Every hour the worker takes up to `FIRSTROLE_RESEARCH_PER_RUN` (default 25) such
-leads, searches the web for each (one Brave query), and reads the structured
-JobPosting data on the pages it finds. LinkedIn, Naukri and similar portals are
-never read.
+Every hour the worker researches waiting leads, four at a time. It first reads the
+lead's own page, which costs nothing, and searches the web (one Brave query) only
+when that page does not settle it. Leads for the same job at the same company
+share one search, and leads older than two weeks are skipped. It reads the
+structured JobPosting data on the pages it finds; LinkedIn, Naukri and similar
+portals are never read.
+
+Paid searches are recorded in `search_log` and capped per India day:
+`FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY` (default 80) and
+`FIRSTROLE_RESEARCH_SEARCHES_PER_DAY` (default 60). A discovery query already
+sent in the last 20 hours is skipped. Leads left over when the research budget
+runs out wait for the next day. Today's usage is shown under Connections.
 
 - Any matching description that asks for more than 0–1 years, or a senior title,
   rejects the lead, with the page and sentence kept as evidence.
@@ -100,6 +108,14 @@ never read.
   `FIRSTROLE_AUTO_APPROVE_OFFICIAL=1` it publishes without staff.
 - Otherwise the lead stays in Leads to check with whatever the agent found.
   Leads are looked up again after 7 days.
+
+## Backups
+
+The worker writes one checked copy of the database per India day to `backups/`
+next to the database file (`/data/backups` in Docker) and keeps
+`FIRSTROLE_BACKUP_DAYS` (default 14). Run `npm run db:backup` for an immediate
+copy. These copies are on the same server; an off-server copy needs a storage
+bucket.
 
 ## Review and publication
 
