@@ -62,11 +62,22 @@ function sameOrganisation(posting, company) {
   return companyTokens(name).some((token) => expected.includes(token));
 }
 
+// Sites add their name or the company to titles ("Data Scientist - Weekday AI",
+// "Python Developer at Kipplo | Jobfound"), so the shorter title must be almost
+// fully contained in the longer one, without the longer one being a different job.
 export function titlesMatch(a, b) {
-  const x = new Set(words(a)), y = new Set(words(b));
+  const x = new Set(words(cleanTitle(a))), y = new Set(words(cleanTitle(b)));
   if (!x.size || !y.size) return false;
   const shared = [...x].filter((word) => y.has(word)).length;
-  return shared / new Set([...x, ...y]).size >= 0.6;
+  return shared / Math.min(x.size, y.size) >= 0.8 && shared / new Set([...x, ...y]).size >= 0.4;
+}
+
+export function cleanTitle(title = "") {
+  return String(title)
+    .split(/\s+[|]\s+/)[0]
+    .replace(/\s+at\s+[^(]+(?:\([^)]*\))?$/i, "")
+    .replace(/[🔥⭐✅]/gu, "")
+    .trim();
 }
 
 // Follows up to four redirects, checking every hop is a public HTTPS address.
@@ -130,11 +141,12 @@ const knownCompany = (company) => company && company !== "Employer to confirm";
 
 export async function researchLead(lead, env) {
   const city = String(lead.location || "").split(/[,|/]/)[0].replace(/\b(?:division|area|city|greater)\b/gi, "").trim();
-  const query = [`"${lead.title}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
+  const query = [`"${cleanTitle(lead.title)}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
   const results = await search(query, env.BRAVE_SEARCH_API_KEY);
-  const pages = results
-    .map((result) => result.url)
-    .filter((url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname))
+  const readable = (url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname);
+  // The page the lead came from is the best first source when it can be read.
+  const pages = [...new Set([lead.discoveryUrl, ...results.map((result) => result.url)])]
+    .filter(readable)
     .slice(0, MAX_PAGES);
   let copy = null;
   for (const address of pages) {

@@ -136,3 +136,23 @@ test("research is skipped without a search key and leads are not researched twic
   await researchLeads(d, env, { pause: 0 });
   assert.equal(searches.length, 1);
 });
+
+test("site names in titles are ignored and the lead's own page is read first", async (t) => {
+  const { cleanTitle } = await import("../server/lead-research.mjs");
+  assert.equal(cleanTitle("Python Developer at Kipplo (Bengaluru) | Jobfound"), "Python Developer");
+  assert.equal(cleanTitle("MASS HIRING 🔥 Data Analyst Freshers Jobs | Site"), "MASS HIRING  Data Analyst Freshers Jobs");
+  assert.equal(titlesMatch("Data Scientist - Weekday AI", "Data Scientist"), true);
+  assert.equal(titlesMatch("Python Developer at Kipplo (Bengaluru) | Jobfound", "Python Developer"), true);
+  assert.equal(titlesMatch("Data Scientist", "Sr Manager, Data Scientist Platform Lead"), false);
+  const d = db();
+  lead(d, { id: "l7", title: "Python Developer at Kipplo (Bengaluru) | Jobfound", company: "Employer to confirm",
+    discoveryUrl: "https://jobfound.org/python-developer-kipplo", location: "India eligibility to confirm" });
+  const searches = web(t, [], {
+    "https://jobfound.org/python-developer-kipplo": posting({ title: "Python Developer",
+      hiringOrganization: { name: "Kipplo" }, description: "Full-time. 1-3 years of experience with Django." }),
+  });
+  await researchLeads(d, env, { pause: 0 });
+  assert.match(searches[0], /^"Python Developer"/);
+  assert.equal(row(d, "l7").status, "rejected");
+  assert.equal(row(d, "l7").research.evidenceUrl, "https://jobfound.org/python-developer-kipplo");
+});
