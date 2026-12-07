@@ -5,6 +5,7 @@ import {
   integer,
   index,
   uniqueIndex,
+  blob,
 } from "drizzle-orm/sqlite-core";
 export const runs = sqliteTable(
   "runs",
@@ -119,3 +120,22 @@ export const companies = sqliteTable(
   },
   (table) => [index("companies_next_check").on(table.nextCheckAt)],
 );
+export const applications = sqliteTable(
+  "applications",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    jobId: text("job_id").notNull(),
+    stage: text("stage").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    payload: text("payload").notNull(),
+  },
+  (table) => [index("applications_owner").on(table.owner, table.updatedAt)],
+);
+export const resumes = sqliteTable("resumes", {
+  owner: text("owner").primaryKey(),
+  fileName: text("file_name").notNull(),
+  size: integer("size").notNull(),
+  uploadedAt: integer("uploaded_at").notNull(),
+  data: blob("data").notNull(),
+});

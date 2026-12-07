@@ -329,7 +329,7 @@ test("student profile preferences persist under the signed-in identity", async (
   const saved = await handleAPI(req("/profile", preferences, "student"), env);
   assert.equal(saved.status, 200);
   const profile = await (await handleAPI(req("/profile", undefined, "student"), env)).json();
-  assert.deepEqual(profile, { ...preferences, location: "Pune" });
+  assert.deepEqual(profile, { ...preferences, location: "Pune", alerts: { daily: false } });
   const state = await (await handleAPI(req("/state", undefined, "student"), env)).json();
   assert.deepEqual(state.preferences, profile);
   const other = await (await handleAPI(req("/profile", undefined, "other-student"), env)).json();

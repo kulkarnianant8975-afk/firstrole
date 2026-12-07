@@ -41,6 +41,25 @@ For frontend editing, keep `npm run preview` running on port 8790 and run `npm r
 
 To configure local server secrets, create an untracked `.env` from `.env.example`, then start `node --env-file=.env scripts/preview.mjs`. In hosted environments use native server secret settings. Never use `VITE_` variables for credentials.
 
+## Student experience
+
+Students get their own app (`src/student/`): Jobs (search, role chips, city,
+remote, freshness and "my role and city" filters, best-match ranking from the
+profile), a job panel showing exactly what was checked, a Tracker (Saved →
+Applied → Interview → Offer / Not selected, with notes and history, kept after a
+job closes), and a Profile (role, city, education, skills, projects, a PDF resume
+up to 2 MB stored in the database and downloadable only by its owner, and daily
+alerts). Signed-out visitors see the sign-in page with live counts from
+`/api/public-stats` (counts only).
+
+`FIRSTROLE_FREE_TRIAL=1` gives every signed-in student full access without a
+subscription.
+
+Daily alerts need `RESEND_API_KEY` and `FIRSTROLE_ALERT_FROM` (a verified Resend
+sender). After 8:00 India time the worker emails each student who turned alerts on
+the new jobs matching their role and city, at most once a day, to their signed-in
+Google address only, with a signed one-click unsubscribe link.
+
 ## Student subscription (Razorpay)
 
 Students need an active ₹99/month subscription to see jobs, saved jobs and company

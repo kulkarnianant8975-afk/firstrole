@@ -44,6 +44,8 @@ import {
   ChevronLeft,
 } from "lucide-react";
 import { tracks, blank, matchesJobSearch } from "./data";
+import StudentApp from "./student/StudentApp";
+import LoginPage from "./student/LoginPage";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
@@ -709,6 +711,7 @@ function App() {
     ? live.referrals.find((item) => item.jobId === selected.id) ||
       live.referrals.find((item) => item.company === selected.company)
     : null;
+  if (stateStatus === "signed-out") return <LoginPage signInUrl={signInUrl} />;
   if (stateStatus !== "ready") {
     return (
       <main className="access-screen">
@@ -767,6 +770,9 @@ function App() {
         onSignOut={signOut}
       />
     );
+  }
+  if (isStudent) {
+    return <StudentApp live={live} api={api} refresh={refresh} signOut={signOut} People={People} />;
   }
   return (
     <div className="app-shell">

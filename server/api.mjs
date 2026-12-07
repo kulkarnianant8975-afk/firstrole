@@ -14,6 +14,8 @@ import { spendSearch, searchUsage } from "./search-budget.mjs";
 import { companyStats } from "./company-finder.mjs";
 import { aiConfigured, aiProviders } from "./ai-reader.mjs";
 import { browserConfigured } from "./page-reader.mjs";
+import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./student.mjs";
+import { alertsConfigured } from "./job-alerts.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
@@ -406,6 +408,12 @@ export async function handleAPI(request, env) {
         "Storage is not available. Contact the workspace administrator.",
         503,
       );
+    // Counts only, for the sign-in page; no job or person details.
+    if (new URL(request.url).pathname === "/api/public-stats" && request.method === "GET") {
+      const live = (await all(env.DB, "SELECT payload, status FROM jobs WHERE status='verified' AND checked_at>=?",
+        Date.now() - LEAD_MAX_AGE)).map((row) => ({ ...decode(row), status: row.status })).filter((job) => visible(job));
+      return json({ ...(await trustStats(env.DB)), liveJobs: live.length });
+    }
     const owner = request.headers.get("oai-authenticated-user-id");
     if (!owner) throw err("Sign in to view verified jobs and save your preferences.", 401);
     const staff = isStaff(request, env);
@@ -414,9 +422,11 @@ export async function handleAPI(request, env) {
     if (request.method !== "GET") {
       if (request.headers.get("origin") !== url.origin)
         throw err("This action must be made from this workspace.", 403);
-      if (!request.headers.get("content-type")?.startsWith("application/json"))
+      // A resume upload is the one request that carries a file instead of JSON.
+      const upload = path === "/api/resume" && request.headers.get("content-type") === "application/pdf";
+      if (!upload && !request.headers.get("content-type")?.startsWith("application/json"))
         throw err("JSON content is required.", 415);
-      if (Number(request.headers.get("content-length")) > 16000)
+      if (Number(request.headers.get("content-length")) > (upload ? MAX_RESUME_BYTES + 1024 : 16000))
         throw err("Request is too large.", 413);
     }
     const db = env.DB;
@@ -428,7 +438,14 @@ export async function handleAPI(request, env) {
       configured: billingConfigured(env),
       priceInr: monthlyPrice(env),
     };
-    const paid = staff || subscription.active;
+    // FIRSTROLE_FREE_TRIAL=1 opens everything to every signed-in student.
+    const trial = env.FIRSTROLE_FREE_TRIAL === "1";
+    if (subscription) subscription.trial = trial;
+    const paid = staff || subscription.active || trial;
+    if (path === "/api/applications" || path === "/api/resume" || path.startsWith("/api/resume/")) {
+      if (!paid) throw err("An active FirstRole subscription is required.", 402);
+      return await handleStudent(request, env, { db, owner, path });
+    }
     if (path === "/api/jobs" && request.method === "GET") {
       if (!paid) throw err("An active FirstRole subscription is required.", 402);
       const track = url.searchParams.get("track");
@@ -551,6 +568,11 @@ export async function handleAPI(request, env) {
             return studentContact;
           }),
         referrals: refs.map(decode).map((data) => (staff ? data : studentReferral(data))),
+        ...(staff ? {} : {
+          applications: await applicationsFor(db, owner),
+          resume: await resumeInfo(db, owner),
+          alertsAvailable: alertsConfigured(env),
+        }),
         trust: await trustStats(db),
         connections: staff ? connection(env, usage, companies) : [],
         ...(staff ? { searchUsage: usage } : {}),
@@ -588,12 +610,29 @@ export async function handleAPI(request, env) {
         : [];
       const degree = typeof body.degree === "string" ? body.degree.trim().slice(0, 60) : "";
       const graduationYear = typeof body.graduationYear === "string" ? body.graduationYear.trim().slice(0, 10) : "";
+      const college = typeof body.college === "string" ? body.college.trim().slice(0, 80) : "";
+      const projects = Array.isArray(body.projects)
+        ? body.projects.filter((p) => p && typeof p.name === "string" && p.name.trim()).slice(0, 6).map((p) => ({
+          name: p.name.trim().slice(0, 80),
+          ...(typeof p.link === "string" && /^https:\/\//.test(p.link.trim()) ? { link: p.link.trim().slice(0, 300) } : {}),
+        }))
+        : [];
+      const previous = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
+      const kept = previous ? JSON.parse(previous.payload) : {};
+      // Alerts go to the signed-in Google address only, never to a typed-in one.
+      const alertEmail = request.headers.get("oai-authenticated-user-email") || kept.alertEmail || "";
+      const wantsAlerts = body.alerts?.daily === true && Boolean(alertEmail);
       const preferences = {
         track: body.track,
         location: body.location.trim(),
         remote: body.remote,
         ...(degree ? { degree } : {}),
         ...(graduationYear ? { graduationYear } : {}),
+        ...(college ? { college } : {}),
+        ...(projects.length ? { projects } : {}),
+        alerts: { daily: wantsAlerts },
+        ...(wantsAlerts ? { alertEmail } : {}),
+        ...(kept.alertsLastSentDay ? { alertsLastSentDay: kept.alertsLastSentDay, alertsLastSentAt: kept.alertsLastSentAt } : {}),
         ...(skills.length ? { skills } : {}),
         ...(appliedIds.length ? { appliedIds } : {}),
       };

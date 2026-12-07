@@ -1,0 +1,82 @@
+export const STAGES = [
+  ["saved", "Saved"],
+  ["applied", "Applied"],
+  ["interview", "Interview"],
+  ["offer", "Offer"],
+  ["rejected", "Not selected"],
+];
+export const stageLabel = Object.fromEntries(STAGES);
+
+export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst"];
+
+export function hostOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+export function safeLink(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ago(time) {
+  if (!time) return "";
+  const minutes = Math.floor((Date.now() - time) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "yesterday" : `${days} days ago`;
+}
+
+export const staffChecked = (job) => job.reviewTier === "staff-checked";
+export const applyLink = (job) => safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.discoveryUrl) : null);
+export const experienceLabel = (job) =>
+  staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher · 0–1 yrs" : "Fresher";
+export const isRemote = (job) => /\bremote\b/i.test(`${job.location || ""} ${job.mode || ""}`);
+
+export function matchesProfile(job, prefs = {}) {
+  if (prefs.track && job.track !== prefs.track) return false;
+  const location = String(job.location || "").toLowerCase();
+  if (isRemote(job)) return Boolean(prefs.remote) && job.indiaEligible === true;
+  return !prefs.location || location.includes(String(prefs.location).toLowerCase());
+}
+
+// Share of the job's listed skills that the student has, or null when the job lists none.
+export function skillMatch(job, prefs = {}) {
+  const jobSkills = (job.skills || []).map((skill) => skill.toLowerCase());
+  if (!jobSkills.length || !(prefs.skills || []).length) return null;
+  const mine = new Set(prefs.skills.map((skill) => skill.toLowerCase()));
+  return Math.round((jobSkills.filter((skill) => mine.has(skill)).length / jobSkills.length) * 100);
+}
+
+// Higher is a better fit: track, then city or remote, then skills, then freshness.
+export function fitScore(job, prefs = {}) {
+  let score = 0;
+  if (prefs.track && job.track === prefs.track) score += 50;
+  if (matchesProfile(job, { ...prefs, track: null })) score += 25;
+  score += (skillMatch(job, prefs) || 0) / 5;
+  score += Math.max(0, 7 - (Date.now() - (job.staffCheckedAt || job.checkedAt)) / 86400000);
+  return score;
+}
+
+export function profileCompleteness(prefs = {}, resume) {
+  const parts = [
+    Boolean(prefs.track),
+    Boolean(prefs.location) || prefs.remote,
+    Boolean(prefs.degree && prefs.college),
+    Boolean(prefs.graduationYear),
+    (prefs.skills || []).length >= 3,
+    (prefs.projects || []).length > 0,
+    Boolean(resume),
+  ];
+  return Math.round((parts.filter(Boolean).length / parts.length) * 100);
+}

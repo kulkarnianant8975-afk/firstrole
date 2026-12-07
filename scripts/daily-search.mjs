@@ -10,6 +10,7 @@ import { researchLeads } from "../server/lead-research.mjs";
 import { backupDaily } from "./backup.mjs";
 import { findCompanies, checkCompanies } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
+import { sendDailyAlerts } from "../server/job-alerts.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -88,6 +89,9 @@ do {
       .catch((error) => ({ error: error.message }))
       .finally(closeBrowser);
     console.log(JSON.stringify({ companies }));
+
+    const alerts = await sendDailyAlerts(env.DB, env).catch((error) => ({ error: error.message }));
+    if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
 
     let finalResult = null;
     while (!stop.signal.aborted) {
