@@ -77,3 +77,16 @@ test("expired verified record is suppressed at read time", () =>
     visible({ ...good(), status: "verified" }, now + MAX_AGE + 1),
     false,
   ));
+for (const phrase of [
+  "Open to recent graduates.",
+  "Ideal for 2025 batch passouts.",
+  "0+ years of experience required.",
+  "Graduate Engineer Trainee program.",
+]) {
+  test("accepts standard fresher/graduate phrasing: " + phrase, () =>
+    assert.equal(
+      assess({ ...good(), description: "Full-time India role. " + phrase }, now).status,
+      "verified",
+    ),
+  );
+}

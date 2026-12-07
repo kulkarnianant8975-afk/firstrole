@@ -27,18 +27,18 @@ export function roleFor(title, description = "") {
     return "Data Science";
   if (/data\s*analyst|business intelligence|analytics analyst/.test(s))
     return "Data Analyst";
-  if (/\bpython\b/.test(s) && /developer|engineer|fresher/.test(s))
+  if (/\bpython\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Python Developer";
-  if (/\bjava\b/.test(s) && /developer|engineer|fresher/.test(s))
+  if (/\bjava\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Java Developer";
-  if (/software|backend|back.end/.test(s) && /developer|engineer/.test(s)) {
+  if (/software|backend|back.end|graduate\s+engineer|associate\s+engineer/.test(s) && /developer|engineer|trainee/.test(s)) {
     if (/\bjava\b/.test(d)) return "Java Developer";
     if (/\bpython\b/.test(d)) return "Python Developer";
   }
   return null;
 }
 const zero =
-  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking)\s+(?:[\w-]+\s+){0,6}fresh graduates\s+to join|if you are a recent graduate or in your final year|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s+years?(?:\s+of)?\s+(?:professional\s+|work\s+)?experience)\b/i;
+  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|for)\s+freshers?|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking)\s+(?:[\w-]+\s+){0,6}(?:fresh|recent)\s+graduates?\s+to join|(?:if you are a )?(?:recent|new|university)\s+graduates?\b|new\s+grads?\b|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[456]\s*(?:batch|pass[- ]?outs?|graduates?)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\+?\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience)\b/i;
 // Accept unambiguous calendar dates from official listing text only.
 export function postingDates(description) {
   function extract(label) {

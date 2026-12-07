@@ -641,20 +641,31 @@ function indexedIdentity(rawTitle) {
   };
 }
 
+const atsRoleKeywords = {
+  "Java Developer": '("Java" OR "Backend" OR "Software Engineer")',
+  "Python Developer": '("Python" OR "Backend" OR "Software Engineer")',
+  "Data Science": '("Data Scientist" OR "Data Science" OR "Machine Learning")',
+  "Data Analyst": '("Data Analyst" OR "Business Intelligence" OR "Analytics")',
+};
+
 export async function discoverWeb(track, key, companies = [], scope = {}) {
-  const language = `("${track}" OR "${alternateRoles[track]}")`;
   const isATS = /^(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|apply\.workable\.com|jobs\.ashbyhq\.com|jobs\.smartrecruiters\.com)$/.test(scope.domain || "");
+  const language = isATS
+    ? atsRoleKeywords[track]
+    : `("${track}" OR "${alternateRoles[track]}")`;
   const eligibility = isATS
-    ? '(junior OR associate OR graduate OR entry OR fresher OR trainee OR "0 years")'
+    ? '(India OR Bengaluru OR Bangalore OR Pune OR Hyderabad OR Chennai OR Mumbai OR Noida)'
     : '(fresher OR "fresh graduate" OR "0 years" OR "no experience" OR "entry level" OR trainee)';
-  const query = `${language} ${eligibility} India` +
-    (scope.region ? " " + scope.region : "") + (scope.domain ? " site:" + scope.domain : "");
+  const query = isATS
+    ? `${language} ${eligibility} site:${scope.domain}`
+    : `${language} ${eligibility} India` +
+      (scope.region ? " " + scope.region : "") + (scope.domain ? " site:" + scope.domain : "");
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
   const params = new URLSearchParams({
     q: query,
     count: "20",
     country: "IN",
-    freshness: "pm",
+    ...(!isATS ? { freshness: "pm" } : {}),
   });
   if (Number.isInteger(scope.offset) && scope.offset > 0)
     params.set("offset", String(scope.offset));
