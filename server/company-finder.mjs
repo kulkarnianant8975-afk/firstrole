@@ -17,14 +17,26 @@ const MAX_DETAIL_PAGES = 8;
 const CITIES = ["Pune", "Bengaluru", "Hyderabad", "Chennai", "Noida", "Mumbai", "Ahmedabad", "Indore",
   "Nagpur", "Coimbatore", "Kochi", "Gurugram", "Kolkata", "Jaipur", "Chandigarh", "Nashik", "Aurangabad"];
 const QUERIES = [
-  (city) => `software company ${city} careers freshers`,
-  (city) => `IT company ${city} "current openings" developer`,
-  (city) => `startup ${city} careers "data analyst" OR "python developer" OR "java developer"`,
+  (city) => `"careers at" software company ${city}`,
+  (city) => `"join our team" IT services company ${city} careers`,
+  (city) => `startup ${city} "careers" "we are hiring" developer`,
 ];
 // Sites that list other companies or jobs, never an employer's own website.
 const notEmployer =
-  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.com|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|ambitionbox\.com|justdial\.com|sulekha\.com|indiamart\.com|clutch\.co|goodfirms\.co|zaubacorp\.com|tofler\.in|crunchbase\.com|tracxn\.com|wikipedia\.org|youtube\.com|facebook\.com|instagram\.com|quora\.com|reddit\.com|medium\.com|freshersworld\.com|jobaaj\.com|hirist\.tech|iimjobs\.com|github\.com|google\.com|economictimes\.indiatimes\.com|business-standard\.com|yourstory\.com|inc42\.com)$/i;
+  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.com|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|ambitionbox\.com|justdial\.com|sulekha\.com|indiamart\.com|clutch\.co|goodfirms\.co|zaubacorp\.com|tofler\.in|crunchbase\.com|tracxn\.com|wikipedia\.org|youtube\.com|facebook\.com|instagram\.com|quora\.com|reddit\.com|medium\.com|freshersworld\.com|jobaaj\.com|hirist\.tech|iimjobs\.com|github\.com|google\.com|economictimes\.indiatimes\.com|business-standard\.com|yourstory\.com|inc42\.com|simplyhired\.[a-z.]+|hiredoor\.in|gullyhire\.in|weekday\.works|workindia\.in|placementindia\.com|quikr\.com|interviewbit\.com|faceprep\.in|builtin[a-z]*\.(?:com|in)|myinternships\.in|hirearrive\.in|productbased\.in|askbengaluru\.com|businessmatters\.in|mapmyhyd\.com|tcsion\.com|lpu\.in|jooble\.org|careerjet\.[a-z.]+|adzuna\.[a-z.]+|freshersnow\.com|fresherslive\.com|offcampusjobs4u\.com|jobsarkari\.com|sarkariresult\.com|[a-z-]+\.(?:ac|edu|gov|nic)\.in)$/i;
+// Result titles of lists, guides and job boards rather than one company's page.
+const listingTitle =
+  /\b(?:top|best|list of|\d+\+?\s+(?:it|software|startups?|companies|jobs|openings)|companies|jobs in|openings in|hiring in|vacancies|salary|internships?|courses?|institute|university|college|builders?|real estate)\b|\d{1,3},\d{3}/i;
 const jobPath = /\/(?:jobs?|careers?|openings?|positions?|vacanc(?:y|ies)|opportunit(?:y|ies))\/[^/?#]{3,}/i;
+
+export function looksLikeEmployer(name, website) {
+  try {
+    const host = new URL(website).hostname;
+    return !notEmployer.test(host) && !isCourseSite(website) && !listingTitle.test(name);
+  } catch {
+    return false;
+  }
+}
 
 export async function companyId(website) {
   return digest(new URL(website).origin.toLowerCase());
@@ -72,7 +84,7 @@ export async function findCompanies(db, env, { now = Date.now() } = {}) {
       /* A failed search only delays discovery to a later day. */
     }
     for (const result of results) {
-      if (!validHTTPS(result.url)) continue;
+      if (!validHTTPS(result.url) || listingTitle.test(plain(result.title || ""))) continue;
       const name = plain(result.title || "").split(/\s+[|–—-]\s+/)[0].replace(/\b(?:careers?|jobs?|home)\b/gi, "").trim() ||
         new URL(result.url).hostname;
       const careers = jobPath.test(new URL(result.url).pathname) || /career|jobs/i.test(new URL(result.url).pathname)
@@ -184,12 +196,13 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
         job = { ...job, ...assess(job) };
       }
       const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
-      if (existing?.status !== "verified")
-        await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
-          .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
-      await recordSource(db, job.id, job.officialUrl, "official");
       jobs++;
+      // A job already live keeps its record; the daily recheck looks after it.
+      if (existing?.status === "verified") continue;
+      await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
+        .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
+      await recordSource(db, job.id, job.officialUrl, "official");
       if (job.status === "verified") counts.published++;
       else counts.held++;
     }

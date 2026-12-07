@@ -102,3 +102,15 @@ test("an Indian city without a country counts as India; another country does not
   assert.equal((await officialHTMLJob(company, "https://example.com/j/1", posting({ addressLocality: "Bengaluru" }), true)).indiaEligible, true);
   assert.equal((await officialHTMLJob(company, "https://example.com/j/1", posting({ addressLocality: "Pune", addressCountry: "US" }), true)).indiaEligible, false);
 });
+
+test("job boards, lists and colleges are not taken for employers", async () => {
+  const { looksLikeEmployer } = await import("../server/company-finder.mjs");
+  for (const [name, site] of [["Startup  in Hyderabad: 5,690 Openings", "https://gullyhire.in/"],
+    ["100+ Product Company  in Bangalore", "https://www.productbased.in/"], ["Current  Openings", "https://www.lpu.in/"],
+    ["HR Recruitment Portal", "https://careers.iith.ac.in/"], ["Top Builders in Bangalore", "https://www.columbiagroup.in/"],
+    ["Bengaluru It openings", "https://www.simplyhired.co.in/"], ["50+ IT & Software  for Freshers", "https://www.weekday.works/"]])
+    assert.equal(looksLikeEmployer(name, site), false, site);
+  for (const [name, site] of [["PhonePe", "https://www.phonepe.com/"], ["UST", "https://www.ust.com/"],
+    ["Syncfusion", "https://www.syncfusion.com/"], ["W3villa Technologies", "https://www.w3villa.com/"]])
+    assert.equal(looksLikeEmployer(name, site), true, site);
+});
