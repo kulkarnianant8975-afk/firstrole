@@ -193,3 +193,11 @@ for (const lead of [
 ])
   test("lead reaches the staff queue: " + lead.title + " / " + lead.location, () =>
     assert.equal(leadExclusion(lead), null));
+for (const title of ["How to Become a Data Analyst in India in 2027 ?", "Data Analyst Salary in India: Fresher Offers by Role",
+  "60+ Remote Data Analyst Jobs for Freshers in India (Nov 2026)", "Data Analyst Resume for Freshers: Format, Sample and Tips",
+  "Data Science Training for Freshers in Bangalore", "Top Data Analytics Companies in India Hiring Freshers (2026 Guide)",
+  "Data Analyst - Hyderabad - Sphinxhire Ai - 0 to 2 years of experience", "Java Developer 2-4 yrs"])
+  test("article or experienced title is not a lead: " + title, () =>
+    assert.notEqual(leadExclusion({ title, location: "" }), null));
+for (const title of ["Data Analyst - Fresher", "Custom Software Engineer", "Java Developer (0-1 years)", "Python Developer 2026 batch"])
+  test("vacancy title stays a lead: " + title, () => assert.equal(leadExclusion({ title, location: "Pune" }), null));

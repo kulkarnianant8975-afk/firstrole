@@ -114,10 +114,17 @@ const indiaPlace =
 // Mid-level and senior markers in a title: "Staff", "Engineer II", "Development Engineer 3".
 const experiencedTitle =
   /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b|\b(?:engineer|developer|analyst|scientist|sde)\s*(?:ii|iii|iv|[2-9])\b/i;
+// Search results for fresher keywords are often guides, salary pages and listicles.
+const articleTitle =
+  /\b(?:how to|salary|salaries|resume|cv format|interview questions|roadmap|guide|tips|training|course|certification|learning path|career path|become an?|what is|syllabus|companies hiring|top \d+|\d+\+?\s+(?:\w+\s+){0,3}jobs)\b|\?/i;
+// A range above "0–1 years" written into the title, e.g. "0 to 2 years of experience".
+const experienceInTitle = /\b(?:0\s*(?:[-–—]|to)\s*(?:[2-9]|1\d)|[1-9]\d*\s*\+?\s*(?:[-–—]|to)?\s*\d*)\s*(?:years?|yrs?)\b/i;
 // Why a lead from a job alert or web search should not reach the staff queue.
 export function leadExclusion({ title = "", location = "" } = {}) {
   if (experiencedTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
     return "Alert title indicates an experienced role or internship.";
+  if (articleTitle.test(title)) return "This is an article or course page, not a vacancy.";
+  if (experienceInTitle.test(title.replace(zeroToOne, " "))) return "The title asks for more than 0–1 years of experience.";
   if (outsideTracks(title)) return "The title is outside the four IT tracks.";
   const place = location.trim();
   if (place && !indiaPlace.test(place) && !/^(?:remote|hybrid|on-?site|location to confirm|india eligibility to confirm)$/i.test(place))
