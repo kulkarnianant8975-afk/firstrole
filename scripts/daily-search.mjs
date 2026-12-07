@@ -8,6 +8,8 @@ import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { backupDaily } from "./backup.mjs";
+import { findCompanies, checkCompanies } from "../server/company-finder.mjs";
+import { closeBrowser } from "../server/page-reader.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -77,6 +79,15 @@ do {
     // Look up leads that carry only a title and company; the daily search budget limits it.
     const research = await researchLeads(env.DB, env).catch((error) => ({ error: error.message }));
     if (!research.skipped) console.log(JSON.stringify({ research }));
+
+    // Read the careers pages of companies that are due this week.
+    const companies = await findCompanies(env.DB, env)
+      .then(async (found) => ({ found, ...(await checkCompanies(env.DB, env, {
+        limit: Number(env.FIRSTROLE_COMPANIES_PER_RUN) || 15,
+      })) }))
+      .catch((error) => ({ error: error.message }))
+      .finally(closeBrowser);
+    console.log(JSON.stringify({ companies }));
 
     let finalResult = null;
     while (!stop.signal.aborted) {

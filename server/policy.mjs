@@ -109,7 +109,7 @@ export function outsideTracks(title = "") {
   return !itTitle.test(title) || notItTitle.test(title);
 }
 
-const indiaPlace =
+export const indiaPlace =
   /\b(?:india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|gurgaon|gurugram|noida|delhi|ncr|kolkata|ahmedabad|jaipur|kochi|cochin|indore|chandigarh|mohali|coimbatore|nagpur|nashik|aurangabad|thane|mysore|mysuru|bhubaneswar|lucknow|vadodara|surat|trivandrum|thiruvananthapuram|visakhapatnam|vizag|bhopal|goa|maharashtra|karnataka|telangana|tamil nadu|kerala|gujarat|haryana|uttar pradesh|west bengal|rajasthan|madhya pradesh|andhra pradesh|odisha|punjab|parbhani|nanded|latur|solapur|kolhapur)\b/i;
 // Mid-level and senior markers in a title: "Staff", "Engineer II", "Development Engineer 3".
 const experiencedTitle =

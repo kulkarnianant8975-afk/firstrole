@@ -275,11 +275,13 @@ test("Happenstance uses documented chat id, stays private and enforces budget", 
     await handleAPI(req(`/referrals/${started.id}`), env)
   ).json();
   assert.equal(complete.status, "completed");
-  assert.deepEqual(complete.people.people, []);
-  assert.equal(
-    (await handleAPI(req("/referrals", { jobId: "verified" }), env)).status,
-    429,
-  );
+  assert.deepEqual(complete.people, []);
+  // The same company again is answered from the stored result without a paid call.
+  const repeat = await (await handleAPI(req("/referrals", { jobId: "verified" }), env)).json();
+  assert.equal(repeat.cached, true);
+  const other = { ...job, id: "verified-2", company: "Other employer" };
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(other.id, "verified", other.checkedAt, JSON.stringify(other));
+  assert.equal((await handleAPI(req("/referrals", { jobId: "verified-2" }), env)).status, 429);
   assert.equal(posts, 1);
 });
 
@@ -587,4 +589,35 @@ test("every lead reaches staff even when hundreds of newer rejected rows exist",
   const state = await (await handleAPI(req("/state"), { DB: d, FIRSTROLE_STAFF_IDS: "owner" })).json();
   assert.equal(state.review.filter((j) => j.leadReady).map((j) => j.id).join(), "lead-old");
   assert.equal(new Set(state.review.map((j) => j.id)).size, state.review.length);
+});
+
+test("paid students can look up people at one company a day and never see contact or network data", async (t) => {
+  const d = db();
+  const job = { id: "v1", title: "Python Developer", company: "People Co", track: "Python Developer",
+    description: "Full-time. Freshers are welcome. No prior experience is required.", employment: "Full-time",
+    official: true, sourceLinked: true, independentCheck: true, active: true, checkedAt: Date.now(),
+    staffReviewed: true, indiaEligible: true, status: "verified" };
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, "verified", job.checkedAt, JSON.stringify(job));
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", HAPPENSTANCE_API_KEY: "k", HAPPENSTANCE_DAILY_LIMIT: "5" };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    if (String(url).endsWith("/v1/chat")) return Response.json({ id: "c1", turn_id: "t1" });
+    if (String(url).includes("/turns/")) return Response.json({ status: "completed" });
+    return Response.json({ people: [{ person_id: "p1", name: "A. Person", headline: "Data Engineer at People Co",
+      linkedin_url: "https://www.linkedin.com/in/a", email: "a@people.example", phone: "+91",
+      happenstance_url: "https://happenstance.ai/p1", mutuals: [{ name: "Friend" }] }], has_more: false });
+  });
+  assert.equal((await handleAPI(req("/referrals", { jobId: "v1" }, "student"), env)).status, 403);
+  subscribe(d, "student");
+  const started = await (await handleAPI(req("/referrals", { jobId: "v1" }, "student"), env)).json();
+  const done = await (await handleAPI(req(`/referrals/${started.id}`, undefined, "student"), env)).json();
+  assert.equal(done.status, "completed");
+  const allowed = ["current_company", "current_title", "headline", "linkedin_url", "name", "person_id"];
+  assert.ok(Object.keys(done.people[0]).every((key) => allowed.includes(key)));
+  assert.equal(done.people[0].linkedin_url, "https://www.linkedin.com/in/a");
+  assert.equal(JSON.stringify(done).includes("a@people.example"), false);
+  assert.equal((await handleAPI(req("/referrals", { jobId: "v1" }, "student"), env)).status, 429);
+  const state = await (await handleAPI(req("/state", undefined, "student"), env)).json();
+  assert.equal(state.referrals[0].people[0].name, "A. Person");
+  assert.equal(JSON.stringify(state.referrals).includes("mutuals"), false);
+  assert.equal(typeof state.trust.blockedThisWeek, "number");
 });

@@ -109,6 +109,36 @@ runs out wait for the next day. Today's usage is shown under Connections.
 - Otherwise the lead stays in Leads to check with whatever the agent found.
   Leads are looked up again after 7 days.
 
+## Company finder
+
+Small companies often post fresher jobs only on their own careers page. The worker
+keeps a list of companies in the `companies` table, filled from the Google Sheet
+contacts and from up to `FIRSTROLE_COMPANY_SEARCHES_PER_DAY` (default 10) web
+searches a day for IT companies in Indian cities. Each hour it reads up to
+`FIRSTROLE_COMPANIES_PER_RUN` (default 15) careers pages that are due, then waits a
+week before reading that company again (a month when it has no careers page or
+refuses automated reading).
+
+On each careers page it uses, in order: a linked Greenhouse/Lever/Ashby/Workable/
+SmartRecruiters board (its free feed), JobPosting data on the page or the job pages
+it links to, and AI reading. Jobs on the employer's own pages go through the same
+rules as every other official job; ones asking for experience are blocked.
+
+## How pages are read
+
+- `robots.txt` is honoured for every page and every redirect, under the name
+  `FirstRoleBot`, and the bot says who it is. A page that refuses (401/403/429) is
+  left alone, never retried in disguise.
+- A page that is an empty JavaScript shell is opened in headless Chromium
+  (`FIRSTROLE_BROWSER_PATH`, installed in the Docker image), at most two pages at
+  once, without images, fonts or media. The container is limited to 1.5 GB.
+- AI reading (`ANTHROPIC_API_KEY`, model `FIRSTROLE_AI_MODEL`, default
+  `claude-opus-5-5`) is used only for pages without structured data, up to
+  `FIRSTROLE_AI_PAGES_PER_DAY` (default 30). Page text is passed as data, cut at
+  24,000 characters. Claude only copies text: every excerpt and experience quote
+  must appear word for word on the page or the job is dropped, and the normal
+  fresher rules then decide on that text.
+
 ## Backups
 
 The worker writes one checked copy of the database per India day to `backups/`

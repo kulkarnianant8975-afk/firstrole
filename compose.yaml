@@ -2,6 +2,8 @@ services:
   firstrole:
     build: .
     restart: unless-stopped
+    # The server also hosts other sites; the headless browser must not crowd them out.
+    mem_limit: 1536m
     env_file:
       - path: .env
         required: false

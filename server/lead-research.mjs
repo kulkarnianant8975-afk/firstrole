@@ -1,6 +1,7 @@
 // The research agent. A job alert or search result usually carries only a title,
 // a company and a city. For each such lead the agent searches the web, reads the
-// structured JobPosting data on the pages it finds, and then:
+// pages it finds (structured JobPosting data first, AI reading when a page has
+// none), and then:
 //   - rejects the lead when any matching description asks for experience,
 //   - publishes it as official when the posting sits on the employer's own site,
 //   - otherwise keeps it for staff with the evidence it found.
@@ -25,11 +26,12 @@ import { jobObjects, officialHTMLJob } from "./lead-intake.mjs";
 import { isCourseSite } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch } from "./search-budget.mjs";
+import { readPublicPage } from "./page-reader.mjs";
+import { aiConfigured, extractJobs } from "./ai-reader.mjs";
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_PAGES = 4;
-const MAX_BYTES = 3_000_000;
 // Sites the agent cannot read or that hold no description of their own.
 const unreadable =
   /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|ambitionbox\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|youtube\.com)$/i;
@@ -96,38 +98,7 @@ export function cleanTitle(title = "") {
     .trim();
 }
 
-// Follows up to four redirects, checking every hop is a public HTTPS address.
-async function readPage(url) {
-  let current = url;
-  for (let hop = 0; hop < 5; hop++) {
-    if (!validHTTPS(current)) throw new Error("Unsafe or invalid page address.");
-    const response = await fetch(current, {
-      redirect: "manual",
-      headers: { "User-Agent": "FirstRoleBot/1.0 (+https://firstrole.pioneersdma.in)", Accept: "text/html" },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
-      current = new URL(response.headers.get("location"), current).href;
-      continue;
-    }
-    if (!response.ok) throw new Error(`Page returned HTTP ${response.status}.`);
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let html = "", size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > MAX_BYTES) {
-        await reader.cancel();
-        break;
-      }
-      html += decoder.decode(value, { stream: true });
-    }
-    return { url: current, html };
-  }
-  throw new Error("Too many redirects.");
-}
+const readPage = (url, env = {}) => readPublicPage(url, env);
 
 async function search(query, key) {
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
@@ -140,7 +111,7 @@ async function search(query, key) {
   return (await response.json()).web?.results || [];
 }
 
-function postingText(posting) {
+export function postingText(posting) {
   const experience = posting.experienceRequirements;
   const months = experience?.monthsOfExperience;
   return plain(String(posting.description || "") +
@@ -148,62 +119,107 @@ function postingText(posting) {
       : Number(months) > 0 ? " Required experience: " + months + " months." : ""));
 }
 
-function evidenceSentence(text) {
+export function evidenceSentence(text) {
   const sentence = text.split(/(?<=[.!?•])\s+/).find((part) => /\b(?:years?|yrs?|experience|fresher|graduate)\b/i.test(part));
   return (sentence || text).slice(0, 280);
 }
 
 const knownCompany = (company) => company && company !== "Employer to confirm";
 
+// Decides one posting read from a page. Only a plain year requirement or a senior
+// title rejects; anything unclear goes to a person; only the employer's own page
+// can make an official job.
+export function judgePosting(posting, pageUrl, company) {
+  const text = postingText(posting);
+  const host = new URL(pageUrl).hostname.replace(/^www\./, "");
+  const evidenceText = evidenceSentence(posting.experienceQuote || text);
+  const asked = requiredYears(text);
+  if (seniorTitle.test(posting.title) || asked)
+    return { outcome: "rejected", evidenceUrl: pageUrl, evidenceText,
+      reason: `The agent read the full job description on ${host}: ` +
+        (asked ? `it asks for ${asked}+ years of experience.` : "the full title is a senior role.") };
+  const unclear = experienceConflict(text);
+  if (unclear) return { outcome: "unclear", evidenceUrl: pageUrl, evidenceText, host, unclear };
+  if (company && isEmployerPage(pageUrl, company)) return { outcome: "employer", evidenceUrl: pageUrl, evidenceText, host };
+  return { outcome: "copy", evidenceUrl: pageUrl, evidenceText, host };
+}
+
+// A JobPosting-shaped record built from text the AI copied off the page.
+export function aiPosting(job) {
+  const quote = job.experienceQuote && !job.excerpt.includes(job.experienceQuote) ? " " + job.experienceQuote : "";
+  return {
+    "@type": "JobPosting",
+    title: job.title,
+    description: job.excerpt + quote,
+    ...(job.company ? { hiringOrganization: { name: job.company } } : {}),
+    ...(job.location ? { jobLocation: { address: job.location } } : {}),
+    ...(job.employmentType ? { employmentType: job.employmentType } : {}),
+    experienceQuote: job.experienceQuote,
+    readBy: "ai",
+  };
+}
+
+const squash = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
+
+// Reads an employer page a second time and builds the official job. Structured
+// data must be identical; AI-read text must still be on the page.
+export async function officialJob(page, posting, company, env, discoveryUrl) {
+  const again = await readPage(page.url, env);
+  const verified = posting.readBy === "ai"
+    ? squash(plain(again.html)).includes(squash(posting.description.slice(0, 600)))
+    : JSON.stringify(jobObjects(again.html).find((item) => item.title === posting.title)) === JSON.stringify(posting);
+  const job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, page.url, posting, verified);
+  return { ...job, provider: "official-page", discoveryUrl, sourcePosting: posting,
+    ...(posting.readBy === "ai" ? { readBy: "ai" } : {}) };
+}
+
+// Asks the AI to read a page that has no structured data, within the daily AI budget.
+export async function aiPostings(page, env, hint, spend) {
+  if (!aiConfigured(env) || !(await spend("ai", page.url))) return [];
+  try {
+    return (await extractJobs(page, env, { hint })).jobs.map(aiPosting);
+  } catch {
+    return [];
+  }
+}
+
 // Reads the given pages until one settles the lead. A rejection or an official
 // posting settles it; a copy is remembered in state and the search goes on.
 async function examine(lead, addresses, state) {
+  const { env } = state;
   for (const address of addresses) {
     if (state.read.has(address) || state.read.size >= MAX_PAGES) continue;
     state.read.add(address);
     let page;
     try {
-      page = await readPage(address);
+      page = await readPage(address, env);
     } catch {
       continue;
     }
-    const posting = jobObjects(page.html).find((item) =>
-      typeof item.title === "string" && titlesMatch(lead.title, item.title) &&
-      (!knownCompany(lead.company) || sameOrganisation(item, lead.company)));
+    const matches = (item) => typeof item.title === "string" && titlesMatch(lead.title, item.title) &&
+      (!knownCompany(lead.company) || sameOrganisation(item, lead.company));
+    let posting = jobObjects(page.html).find(matches);
+    // No structured data: let the AI read the page, but only if it mentions this job.
+    if (!posting && squash(plain(page.html)).includes(squash(cleanTitle(lead.title))))
+      posting = (await aiPostings(page, env, `${cleanTitle(lead.title)} at ${lead.company}`, state.spend)).find(matches);
     if (!posting) continue;
-    const text = postingText(posting);
-    const host = new URL(page.url).hostname.replace(/^www\./, "");
-    const asked = requiredYears(text);
-    if (seniorTitle.test(posting.title) || asked)
-      return { outcome: "rejected", evidenceUrl: page.url, evidenceText: evidenceSentence(text),
-        reason: `The agent read the full job description on ${host}: ` +
-          (asked ? `it asks for ${asked}+ years of experience.` : "the full title is a senior role.") };
-    const unclear = experienceConflict(text);
-    if (unclear) {
-      state.copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host, unclear };
-      continue;
-    }
     const company = knownCompany(lead.company) ? lead.company : posting.hiringOrganization?.name;
-    if (company && isEmployerPage(page.url, company)) {
-      const again = jobObjects((await readPage(page.url)).html)
-        .find((item) => item.title === posting.title);
-      const job = await officialHTMLJob(
-        { company, careerUrl: new URL(page.url).origin + "/" },
-        page.url, posting, Boolean(again) && JSON.stringify(again) === JSON.stringify(posting),
-      );
-      return { outcome: "official", evidenceUrl: page.url, evidenceText: evidenceSentence(text),
-        job: { ...job, provider: "official-page", discoveryUrl: lead.discoveryUrl } };
-    }
-    state.copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host };
+    const verdict = judgePosting(posting, page.url, company);
+    if (verdict.outcome === "rejected") return verdict;
+    if (verdict.outcome === "employer")
+      return { outcome: "official", evidenceUrl: page.url, evidenceText: verdict.evidenceText,
+        job: await officialJob(page, posting, company, env, lead.discoveryUrl) };
+    state.copy ??= verdict;
   }
   return null;
 }
 
 const readable = (url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname);
 
-// spend(query) reserves a paid search and returns false when the budget is used up.
+// spend(kind, query) reserves a paid search or AI read and returns false when that
+// budget is used up.
 export async function researchLead(lead, env, spend = async () => true) {
-  const state = { copy: null, read: new Set() };
+  const state = { copy: null, read: new Set(), env, spend };
   // The page the lead came from costs nothing to read and often settles it.
   if (readable(lead.discoveryUrl)) {
     const settled = await examine(lead, [lead.discoveryUrl], state);
@@ -211,7 +227,7 @@ export async function researchLead(lead, env, spend = async () => true) {
   }
   const city = String(lead.location || "").split(/[,|/]/)[0].replace(/\b(?:division|area|city|greater)\b/gi, "").trim();
   const query = [`"${cleanTitle(lead.title)}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
-  if (!(await spend(query))) return { outcome: "deferred", query };
+  if (!(await spend("research", query))) return { outcome: "deferred", query };
   const results = await search(query, env.BRAVE_SEARCH_API_KEY);
   const settled = await examine(lead, results.map((result) => result.url).filter(readable), state);
   if (settled) return { ...settled, query, searched: true };
@@ -225,14 +241,15 @@ export async function researchLead(lead, env, spend = async () => true) {
       reason: "The agent could not find this job's full description. Check it by hand." };
 }
 
-// Recheck for a job the agent found on an employer page that is not a configured source.
-export async function recheckOfficialPage(old) {
-  const first = jobObjects((await readPage(old.officialUrl)).html).find((item) => item.title === old.title);
-  if (!first) throw new Error("This vacancy is no longer on the employer's page.");
-  const second = jobObjects((await readPage(old.officialUrl)).html).find((item) => item.title === old.title);
-  const job = await officialHTMLJob({ company: old.company, careerUrl: old.careerUrl }, old.officialUrl, second || first,
-    Boolean(second) && JSON.stringify(first) === JSON.stringify(second));
-  return { ...job, provider: "official-page", discoveryUrl: old.discoveryUrl };
+// Recheck for a job found on an employer page that is not a configured source.
+export async function recheckOfficialPage(old, env = {}) {
+  const page = await readPage(old.officialUrl, env);
+  const stored = old.sourcePosting;
+  const posting = stored?.readBy === "ai"
+    ? (squash(plain(page.html)).includes(squash(stored.description.slice(0, 600))) ? stored : null)
+    : jobObjects(page.html).find((item) => item.title === old.title);
+  if (!posting) throw new Error("This vacancy is no longer on the employer's page.");
+  return officialJob(page, posting, old.company, env, old.discoveryUrl);
 }
 
 async function replacePayload(db, id, previousPayload, job) {
@@ -265,11 +282,15 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
   }
   const queue = [...groups.values()].slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
-    errors: 0, searches: 0, freeReads: 0, deferred: 0 };
+    errors: 0, searches: 0, aiReads: 0, freeReads: 0, deferred: 0 };
   let budgetUsed = false;
-  const spend = async (query) => {
-    if (budgetUsed) return false;
-    const ticket = await spendSearch(db, env, "research", query, { now });
+  const spend = async (kind, query) => {
+    if (kind === "research" && budgetUsed) return false;
+    const ticket = await spendSearch(db, env, kind, query, { now });
+    if (kind !== "research") {
+      if (ticket.ok) counts.aiReads++;
+      return ticket.ok;
+    }
     if (!ticket.ok) budgetUsed = true;
     else counts.searches++;
     return ticket.ok;

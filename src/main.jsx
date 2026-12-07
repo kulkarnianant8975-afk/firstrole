@@ -152,7 +152,32 @@ function loadCheckout() {
   });
   return checkoutScript;
 }
-function Paywall({ user, subscription, onPaid, onSignOut }) {
+function TrustStrip({ trust }) {
+  if (!trust?.checkedThisWeek) return null;
+  return (
+    <div className="trust-strip" role="note">
+      <ShieldCheck size={17} />
+      <span>
+        This week FirstRole checked <b>{trust.checkedThisWeek}</b> jobs and blocked{" "}
+        <b>{trust.blockedThisWeek}</b> that were advertised to freshers but asked for experience
+        {trust.companiesWatched ? (
+          <>
+            {" "}· watching <b>{trust.companiesWatched}</b> company careers pages
+          </>
+        ) : null}
+        .
+      </span>
+    </div>
+  );
+}
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+function Paywall({ user, subscription, trust, onPaid, onSignOut }) {
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState("");
   const lapsed = Boolean(subscription?.paidUntil) && !subscription.active;
@@ -197,13 +222,15 @@ function Paywall({ user, subscription, onPaid, onSignOut }) {
         <p>
           {lapsed
             ? `Your subscription ended on ${shortDate(subscription.paidUntil)}. Subscribe again to see verified jobs.`
-            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, verified on each employer's official careers page."}
+            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, checked on the employer's own website or by our placement team."}
         </p>
         <ul className="paywall-points">
-          <li><Check size={15} /> Only roles that explicitly accept freshers</li>
-          <li><Check size={15} /> Rechecked on the official source within the last 24 hours</li>
+          <li><Check size={15} /> Only roles that explicitly accept freshers or 0–1 years</li>
+          <li><Check size={15} /> "Fresher" jobs that really ask for years of experience are blocked</li>
+          <li><Check size={15} /> Each job shows the exact sentence we checked</li>
           <li><Check size={15} /> Save jobs and match them to your skills</li>
         </ul>
+        <TrustStrip trust={trust} />
         {subscription?.configured ? (
           <>
             <button className="button primary" disabled={busy} onClick={subscribe}>
@@ -508,6 +535,18 @@ function App() {
       setBusy(false);
     }
   }
+  async function studentPeople(job) {
+    setBusy(true);
+    try {
+      await api("/referrals", { jobId: job.id });
+      await refresh();
+      tell(`Looking up people at ${job.company}. This can take a minute; press Refresh to see them.`);
+    } catch (e) {
+      tell(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function refreshReferral(id) {
     setBusy(true);
     try {
@@ -666,6 +705,10 @@ function App() {
   const run = activeRun;
   const visibleSelection =
     selected && (isStaff || live.jobs.some((job) => job.id === selected.id));
+  const selectedReferral = isStudent && selected
+    ? live.referrals.find((item) => item.jobId === selected.id) ||
+      live.referrals.find((item) => item.company === selected.company)
+    : null;
   if (stateStatus !== "ready") {
     return (
       <main className="access-screen">
@@ -719,6 +762,7 @@ function App() {
       <Paywall
         user={live.user}
         subscription={live.subscription}
+        trust={live.trust}
         onPaid={refresh}
         onSignOut={signOut}
       />
@@ -908,6 +952,7 @@ function App() {
               </div>
               <h1>{heading[0]}</h1>
               <p>{heading[1]}</p>
+              {page === "discover" && <TrustStrip trust={live.trust} />}
             </div>
             {isStudent && page === "discover" && (
               <button className="button secondary" onClick={openPreferences}>
@@ -2401,6 +2446,42 @@ function App() {
                     <Users size={16} /> Find a referral
                   </button>
                 )}
+                {isStudent && !selectedReferral && (
+                  <button
+                    className="button secondary"
+                    disabled={busy}
+                    onClick={() => studentPeople(selected)}
+                  >
+                    <Users size={16} /> People in this field at {selected.company}
+                  </button>
+                )}
+              </div>
+            )}
+            {selectedReferral && (
+              <div className="detail-section">
+                <h3>People in this field at {selectedReferral.company}</h3>
+                {selectedReferral.status === "completed" ? (
+                  <People data={selectedReferral} />
+                ) : selectedReferral.status === "error" ? (
+                  <p className="muted">{selectedReferral.message || "The lookup could not finish."}</p>
+                ) : (
+                  <p className="muted">
+                    Still looking.{" "}
+                    <button
+                      type="button"
+                      className="text-button"
+                      disabled={busy}
+                      onClick={() => refreshReferral(selectedReferral.id)}
+                    >
+                      Refresh
+                    </button>
+                  </p>
+                )}
+                <p className="muted" style={{ fontSize: 12.5 }}>
+                  Before you contact anyone: read their profile first, send one short, polite
+                  message that mentions this job, and do not ask for a referral in your first
+                  message. FirstRole never shares email addresses or phone numbers.
+                </p>
               </div>
             )}
           </section>
@@ -2721,6 +2802,11 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
         <MapPin size={14} />
         {job.location}
       </div>
+      {job.quote && !staffChecked(job) && (
+        <p className="job-evidence" title={job.quote}>
+          “{job.quote}”
+        </p>
+      )}
       <div className="job-meta">
         <span>
           <Briefcase size={13} />
@@ -2747,7 +2833,15 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
       <div className={`verified-strip${staffChecked(job) ? " team-checked" : ""}`}>
         <ShieldCheck size={14} />
         <b>{staffChecked(job) ? "Checked by placement team" : "Verified on company site"}</b>
-        <span>{applied ? "Applied" : staffChecked(job) ? `Posted on ${job.source || "a job site"}` : "Official source checked"}</span>
+        <span>
+          {applied
+            ? "Applied"
+            : staffChecked(job)
+              ? `Posted on ${job.source || "a job site"}`
+              : hostOf(job.officialUrl)
+                ? `Checked on ${hostOf(job.officialUrl)}`
+                : "Official source checked"}
+        </span>
       </div>
       <div className="job-bottom">
         <span>

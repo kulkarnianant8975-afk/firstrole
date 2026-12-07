@@ -46,6 +46,8 @@ await build({
   target: "es2022",
   platform: "browser",
   outfile: "dist/server/index.js",
+  // Server-only packages, loaded on demand by the worker process.
+  external: ["playwright-core", "@anthropic-ai/sdk"],
   minify: true,
 });
 try {

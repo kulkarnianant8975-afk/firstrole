@@ -5,6 +5,7 @@ import {
   plain,
   postingDates,
   roleFor,
+  indiaPlace,
   validHTTPS,
 } from "./policy.mjs";
 
@@ -81,8 +82,9 @@ export async function officialHTMLJob(company, url, job, verified, applicationCo
     isIndia(countryName(area)),
   );
   const indiaEligible = remoteIndia || locations.some((address) => typeof address === "string"
-    ? isIndia(address) || indiaCities.test(address.trim())
-    : isIndia(countryName(address.addressCountry)));
+    ? isIndia(address) || indiaCities.test(address.trim()) || indiaPlace.test(address)
+    : isIndia(countryName(address.addressCountry)) ||
+      (!countryName(address.addressCountry) && indiaPlace.test([address.addressLocality, address.addressRegion].filter(Boolean).join(" "))));
   const experience = job.experienceRequirements;
   const experienceRequirements = typeof experience === "string" ? plain(experience) : "";
   const experienceMonths = experience?.monthsOfExperience;

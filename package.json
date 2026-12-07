@@ -19,9 +19,11 @@
     "jobs:benchmark": "node --env-file-if-exists=.env scripts/verification-benchmark.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@fontsource-variable/dm-sans": "^5.2.0",
     "@fontsource-variable/manrope": "^5.2.0",
     "lucide-react": "^0.468.0",
+    "playwright-core": "^1.49.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

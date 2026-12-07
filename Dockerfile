@@ -6,7 +6,11 @@ COPY . .
 RUN npm run build
 
 FROM node:24-bookworm-slim
+# Chromium for careers pages that build their job lists with JavaScript.
+RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-liberation \
+  && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production \
+    FIRSTROLE_BROWSER_PATH=/usr/bin/chromium \
     PORT=8790 \
     HOST=0.0.0.0 \
     FIRSTROLE_DB_PATH=/data/firstrole.sqlite \

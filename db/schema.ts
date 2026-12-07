@@ -104,3 +104,18 @@ export const searchLog = sqliteTable(
     index("search_log_query_created").on(table.queryKey, table.createdAt),
   ],
 );
+export const companies = sqliteTable(
+  "companies",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    website: text("website").notNull(),
+    careersUrl: text("careers_url"),
+    source: text("source").notNull(),
+    status: text("status").notNull(),
+    checkedAt: integer("checked_at").notNull().default(0),
+    nextCheckAt: integer("next_check_at").notNull().default(0),
+    payload: text("payload").notNull(),
+  },
+  (table) => [index("companies_next_check").on(table.nextCheckAt)],
+);

@@ -11,6 +11,9 @@ import {
 } from "./providers.mjs";
 import { recheckOfficialPage } from "./lead-research.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
+import { companyStats } from "./company-finder.mjs";
+import { aiConfigured } from "./ai-reader.mjs";
+import { browserConfigured } from "./page-reader.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
@@ -69,11 +72,12 @@ async function trackCoverage(db, now) {
   return TRACKS.map(track => rows.find(row => row.track === track) ||
     { track, leads: 0, matched: 0, held: 0, rejected: 0, verified: 0 });
 }
-function connection(env, usage) {
+function connection(env, usage, companies = {}) {
   const count = registry(env).length;
   const searches = usage
-    ? ` Searches today: discovery ${usage.discovery.today}/${usage.discovery.limit}, research ${usage.research.today}/${usage.research.limit}; ${usage.discovery.last30Days + usage.research.last30Days} in the last 30 days.`
+    ? ` Searches today: discovery ${usage.discovery.today}/${usage.discovery.limit}, research ${usage.research.today}/${usage.research.limit}, company finder ${usage.companies.today}/${usage.companies.limit}; ${usage.discovery.last30Days + usage.research.last30Days + usage.companies.last30Days} in the last 30 days.`
     : "";
+  const watched = Object.values(companies).reduce((total, n) => total + n, 0);
   return [
     {
       id: "web",
@@ -90,6 +94,24 @@ function connection(env, usage) {
       state: count ? "Configured" : "Needs company setup",
     },
     {
+      id: "companies",
+      name: "Company finder",
+      detail: `${watched} companies watched; careers pages are read weekly. ` +
+        `${companies.ok || 0} with jobs, ${companies["no-jobs"] || 0} without current jobs, ` +
+        `${companies["no-careers"] || 0} without a careers page, ${companies.blocked || 0} that refuse automated reading, ` +
+        `${companies.new || 0} not read yet.` +
+        (browserConfigured(env) ? " JavaScript pages open in a headless browser." : " No headless browser configured."),
+      state: watched ? "Configured" : "Needs company setup",
+    },
+    {
+      id: "ai",
+      name: "AI reading",
+      detail: aiConfigured(env)
+        ? `Reads job pages without structured data and copies the exact experience sentence. ${usage ? `Pages today: ${usage.ai.today}/${usage.ai.limit}.` : ""}`
+        : "Add ANTHROPIC_API_KEY on the server to read job pages that have no structured data.",
+      state: aiConfigured(env) ? "Configured" : "Not connected",
+    },
+    {
       id: "happenstance",
       name: "Happenstance",
       detail: "Company contacts and supported introduction paths",
@@ -101,6 +123,34 @@ function connection(env, usage) {
     },
   ];
 }
+// What FirstRole checked this week, shown to every signed-in user. "Blocked" means
+// a job that reached us as a fresher lead but asked for experience or was senior.
+async function trustStats(db, now = Date.now()) {
+  const since = now - 7 * 24 * 60 * 60 * 1000;
+  const row = await db.prepare(`SELECT
+      SUM(CASE WHEN COALESCE(json_extract(payload,'$.research.checkedAt'),checked_at)>=? THEN 1 ELSE 0 END) AS checked,
+      SUM(CASE WHEN status='rejected' AND COALESCE(json_extract(payload,'$.research.checkedAt'),checked_at)>=?
+        AND (json_extract(payload,'$.reason') LIKE '%year%' OR json_extract(payload,'$.reason') LIKE '%experienced%'
+          OR json_extract(payload,'$.reason') LIKE '%senior%') THEN 1 ELSE 0 END) AS blocked
+    FROM jobs`).bind(since, since).first();
+  const companies = await db.prepare("SELECT COUNT(*) AS n FROM companies").first();
+  return { checkedThisWeek: row?.checked || 0, blockedThisWeek: row?.blocked || 0, companiesWatched: companies?.n || 0 };
+}
+
+// Students see who works in the field, never contact details or network data.
+function studentReferral(data) {
+  const people = Array.isArray(data.people) ? data.people : [];
+  return {
+    id: data.id, company: data.company, jobId: data.jobId, status: data.status, message: data.message,
+    createdAt: data.createdAt,
+    people: people.map((person) => ({
+      person_id: person.person_id, name: person.name, headline: person.headline,
+      current_title: person.current_title, current_company: person.current_company, linkedin_url: person.linkedin_url,
+    })),
+  };
+}
+const REFERRAL_CACHE_MS = 14 * 24 * 60 * 60 * 1000;
+
 const DAILY_OWNER = "__firstrole_daily__";
 const SEARCH_INTERVAL_HOURS = 4;
 const MAX_TASKS_PER_RUN = 420;
@@ -193,7 +243,7 @@ async function executeTask(db, env, task) {
       source.provider === old.provider && (source.board === old.board || (source.provider === "official-html" && source.careerUrl === old.careerUrl)));
     try {
       let fresh = old.provider === "official-page"
-        ? await recheckOfficialPage(old)
+        ? await recheckOfficialPage(old, env)
         : company
         ? await inspectOne(company, old.requisitionId)
         : old.provider && old.board && old.requisitionId && old.provider !== "official-html"
@@ -407,7 +457,9 @@ export async function handleAPI(request, env) {
       });
     }
     const staffOnly = path === "/api/leads/import" || path === "/api/runs" || path.startsWith("/api/runs/") ||
-      path.startsWith("/api/jobs/") || path === "/api/referrals" || path.startsWith("/api/referrals/");
+      path.startsWith("/api/jobs/");
+    if ((path === "/api/referrals" || path.startsWith("/api/referrals/")) && !paid)
+      throw err("Staff access or an active subscription is required for this action.", 403);
     if (staffOnly && !staff) throw err("Staff access is required for this action.", 403);
     if (path === "/api/leads/import" && request.method === "POST") {
       const body=await request.json();
@@ -418,6 +470,7 @@ export async function handleAPI(request, env) {
       return json({
         paywall: true,
         subscription,
+        trust: await trustStats(db),
         jobs: [], review: [], runs: [], saved: [], contacts: [], referrals: [], connections: [],
         user: {
           name: request.headers.get("oai-authenticated-user-name") || "Student workspace",
@@ -455,6 +508,7 @@ export async function handleAPI(request, env) {
         staff ? trackCoverage(db, Date.now()) : [],
       ]);
       const usage = staff ? await searchUsage(db, env) : null;
+      const companies = staff ? await companyStats(db) : {};
       const jobs = rows.map(decode);
       const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
       const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
@@ -496,8 +550,9 @@ export async function handleAPI(request, env) {
             const { hrPhone, reason, ...studentContact } = contact;
             return studentContact;
           }),
-        referrals: staff ? refs.map(decode) : [],
-        connections: staff ? connection(env, usage) : [],
+        referrals: refs.map(decode).map((data) => (staff ? data : studentReferral(data))),
+        trust: await trustStats(db),
+        connections: staff ? connection(env, usage, companies) : [],
         ...(staff ? { searchUsage: usage } : {}),
         ...(staff ? { coverage } : {}),
         user: {
@@ -623,7 +678,7 @@ export async function handleAPI(request, env) {
       let fresh;
       try {
         fresh = old.provider === "official-page"
-          ? await recheckOfficialPage(old)
+          ? await recheckOfficialPage(old, env)
           : await inspectOne(c, old.requisitionId);
       } catch (e) {
         await replaceJob(db, {
@@ -685,6 +740,15 @@ export async function handleAPI(request, env) {
           409,
         );
       const { jobId, contactId } = await request.json();
+      if (!staff && (typeof jobId !== "string" || contactId))
+        throw err("Choose a verified job to see people in its field.");
+      if (!staff) {
+        const perStudent = Math.max(0, Number(env.FIRSTROLE_STUDENT_REFERRALS_PER_DAY ?? 1) || 0);
+        const mine = await db.prepare("SELECT COUNT(*) AS n FROM referrals WHERE owner=? AND created_at>?")
+          .bind(owner, Date.now() - 86400000).first();
+        if (mine.n >= perStudent)
+          throw err("You can look up one company a day. Try again tomorrow.", 429);
+      }
       let company, role;
       if (typeof jobId === "string" && !contactId) {
         const job = await jobBy(db, jobId);
@@ -701,8 +765,19 @@ export async function handleAPI(request, env) {
       } else {
         throw err("Choose one verified job or approved employer for referral research.");
       }
+      // A company looked up in the last two weeks is answered from that result, free.
+      const cached = (await all(db, `SELECT payload FROM referrals WHERE created_at>?
+        AND json_extract(payload,'$.status')='completed' AND json_extract(payload,'$.company')=?
+        ORDER BY created_at DESC LIMIT 1`, Date.now() - REFERRAL_CACHE_MS, company))[0];
+      if (cached) {
+        const copy = { ...JSON.parse(cached.payload), id: crypto.randomUUID(), jobId: jobId || null,
+          createdAt: Date.now(), cached: true };
+        await db.prepare("INSERT INTO referrals (id,owner,created_at,payload) VALUES (?,?,?,?)")
+          .bind(copy.id, owner, copy.createdAt, JSON.stringify(copy)).run();
+        return json(staff ? copy : studentReferral(copy));
+      }
       const recent = await db
-        .prepare("SELECT COUNT(*) AS n FROM referrals WHERE created_at>?")
+        .prepare("SELECT COUNT(*) AS n FROM referrals WHERE created_at>? AND json_extract(payload,'$.cached') IS NOT 1")
         .bind(Date.now() - 86400000)
         .first();
       if (recent.n >= limit)
@@ -715,12 +790,13 @@ export async function handleAPI(request, env) {
         data = {
           id,
         company,
+          jobId: jobId || null,
           status: "starting",
           createdAt: Date.now(),
         };
       const reservation = await db
         .prepare(
-          "INSERT INTO referrals (id,owner,created_at,payload) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM referrals WHERE created_at>?)<?",
+          "INSERT INTO referrals (id,owner,created_at,payload) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM referrals WHERE created_at>? AND json_extract(payload,'$.cached') IS NOT 1)<?",
         )
         .bind(
           id,
@@ -767,7 +843,7 @@ export async function handleAPI(request, env) {
         .prepare("UPDATE referrals SET payload=? WHERE id=? AND owner=?")
         .bind(JSON.stringify(data), id, owner)
         .run();
-      return json(data);
+      return json(staff ? data : studentReferral(data));
     }
     const referral = path.match(/^\/api\/referrals\/([^/]+)$/);
     if (referral && request.method === "GET") {
@@ -793,7 +869,8 @@ export async function handleAPI(request, env) {
         );
         if (result.status === "completed") {
           data.status = "completed";
-          data.people = JSON.parse(
+          // The provider wraps the list as { people, has_more }.
+          const found = JSON.parse(
             await read(
               `https://api.happenstance.ai/v1/chat/${encodeURIComponent(data.chatId)}/people`,
               {
@@ -803,6 +880,8 @@ export async function handleAPI(request, env) {
               },
             ),
           );
+          data.people = Array.isArray(found) ? found : Array.isArray(found?.people) ? found.people : [];
+          data.hasMore = Boolean(found?.has_more);
         } else if (["failed", "cancelled"].includes(result.status)) {
           data.status = "error";
           data.message = "The provider did not complete this search.";
@@ -812,7 +891,7 @@ export async function handleAPI(request, env) {
           .bind(JSON.stringify(data), data.id, owner)
           .run();
       }
-      return json(data);
+      return json(staff ? data : studentReferral(data));
     }
     return json({ error: "Endpoint not found." }, 404);
   } catch (e) {

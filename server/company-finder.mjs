@@ -1,0 +1,208 @@
+// The company finder. Small companies often post fresher jobs only on their own
+// careers page, so the worker keeps a list of companies and reads each careers
+// page about once a week. The list grows from the Google Sheet contacts and from a
+// few daily web searches for IT companies in Indian cities.
+import { assess, digest, plain, roleFor, validHTTPS } from "./policy.mjs";
+import { jobObjects } from "./lead-intake.mjs";
+import { findCareerPage, detectATS } from "./sheet-intake.mjs";
+import { isCourseSite, discoverCompany } from "./providers.mjs";
+import { recordSource } from "./collection.mjs";
+import { spendSearch } from "./search-budget.mjs";
+import { readPublicPage, BlockedError } from "./page-reader.mjs";
+import { judgePosting, officialJob, aiPostings } from "./lead-research.mjs";
+
+const DAY = 24 * 60 * 60 * 1000;
+const RECHECK = { ok: 7 * DAY, "no-jobs": 7 * DAY, "no-careers": 30 * DAY, blocked: 30 * DAY, error: 3 * DAY };
+const MAX_DETAIL_PAGES = 8;
+const CITIES = ["Pune", "Bengaluru", "Hyderabad", "Chennai", "Noida", "Mumbai", "Ahmedabad", "Indore",
+  "Nagpur", "Coimbatore", "Kochi", "Gurugram", "Kolkata", "Jaipur", "Chandigarh", "Nashik", "Aurangabad"];
+const QUERIES = [
+  (city) => `software company ${city} careers freshers`,
+  (city) => `IT company ${city} "current openings" developer`,
+  (city) => `startup ${city} careers "data analyst" OR "python developer" OR "java developer"`,
+];
+// Sites that list other companies or jobs, never an employer's own website.
+const notEmployer =
+  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.com|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|ambitionbox\.com|justdial\.com|sulekha\.com|indiamart\.com|clutch\.co|goodfirms\.co|zaubacorp\.com|tofler\.in|crunchbase\.com|tracxn\.com|wikipedia\.org|youtube\.com|facebook\.com|instagram\.com|quora\.com|reddit\.com|medium\.com|freshersworld\.com|jobaaj\.com|hirist\.tech|iimjobs\.com|github\.com|google\.com|economictimes\.indiatimes\.com|business-standard\.com|yourstory\.com|inc42\.com)$/i;
+const jobPath = /\/(?:jobs?|careers?|openings?|positions?|vacanc(?:y|ies)|opportunit(?:y|ies))\/[^/?#]{3,}/i;
+
+export async function companyId(website) {
+  return digest(new URL(website).origin.toLowerCase());
+}
+
+async function addCompany(db, { name, website, careersUrl = null, source }) {
+  if (!validHTTPS(website) || notEmployer.test(new URL(website).hostname) || isCourseSite(website)) return false;
+  const origin = new URL(website).origin + "/";
+  const result = await db.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+    VALUES (?,?,?,?,?,'new',0,0,'{}') ON CONFLICT(id) DO NOTHING`)
+    .bind(await companyId(origin), String(name).slice(0, 120), origin, careersUrl, source).run();
+  return Boolean(result.meta.changes);
+}
+
+// Brings sheet contacts in and spends the daily company-search budget on new names.
+export async function findCompanies(db, env, { now = Date.now() } = {}) {
+  let added = 0, searches = 0;
+  for (const row of (await db.prepare("SELECT payload FROM contacts").bind().all()).results) {
+    const contact = JSON.parse(row.payload);
+    if (!validHTTPS(contact.careerUrl)) continue;
+    const careers = new URL(contact.careerUrl).pathname.length > 1 ? contact.careerUrl : null;
+    if (await addCompany(db, { name: contact.company || new URL(contact.careerUrl).hostname,
+      website: contact.careerUrl, careersUrl: careers, source: "sheet" })) added++;
+  }
+  if (!env.BRAVE_SEARCH_API_KEY) return { added, searches };
+  // Rotate through city and query pairs so each runs about once a month.
+  const day = Math.floor(now / DAY);
+  for (let i = 0; i < CITIES.length * QUERIES.length; i++) {
+    const n = (day * 7 + i) % (CITIES.length * QUERIES.length);
+    const query = QUERIES[n % QUERIES.length](CITIES[Math.floor(n / QUERIES.length)]);
+    const ticket = await spendSearch(db, env, "companies", query, { now, repeatWithinMs: 25 * DAY });
+    if (ticket.reason === "budget") break;
+    if (!ticket.ok) continue;
+    searches++;
+    const url = new URL("https://api.search.brave.com/res/v1/web/search");
+    url.search = new URLSearchParams({ q: query, count: "20", country: "IN" });
+    let results = [];
+    try {
+      const response = await fetch(url, {
+        headers: { "X-Subscription-Token": env.BRAVE_SEARCH_API_KEY, Accept: "application/json" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (response.ok) results = (await response.json()).web?.results || [];
+    } catch {
+      /* A failed search only delays discovery to a later day. */
+    }
+    for (const result of results) {
+      if (!validHTTPS(result.url)) continue;
+      const name = plain(result.title || "").split(/\s+[|–—-]\s+/)[0].replace(/\b(?:careers?|jobs?|home)\b/gi, "").trim() ||
+        new URL(result.url).hostname;
+      const careers = jobPath.test(new URL(result.url).pathname) || /career|jobs/i.test(new URL(result.url).pathname)
+        ? result.url : null;
+      if (await addCompany(db, { name, website: result.url, careersUrl: careers, source: "search" })) added++;
+    }
+  }
+  return { added, searches };
+}
+
+function detailLinks(html, base) {
+  const origin = new URL(base).origin;
+  const links = new Set();
+  for (const match of String(html).matchAll(/\bhref\s*=\s*["']([^"'#]+)["']/gi)) {
+    let url;
+    try {
+      url = new URL(match[1].replace(/&amp;/g, "&"), base);
+    } catch {
+      continue;
+    }
+    if (url.origin === origin && jobPath.test(url.pathname) && url.href !== base) links.add(url.href);
+    if (links.size >= MAX_DETAIL_PAGES) break;
+  }
+  return [...links];
+}
+
+// Reads one company's careers page and the job pages it links to. Returns the
+// in-track postings found, each with the page it came from.
+async function readCareers(company, env, spend) {
+  let careersUrl = company.careers_url;
+  if (!careersUrl) {
+    const home = await readPublicPage(company.website, env);
+    careersUrl = findCareerPage(home.html, home.url);
+    if (!careersUrl) return { status: "no-careers", postings: [] };
+  }
+  const careers = await readPublicPage(careersUrl, env);
+  // A job board linked from the company's own careers page is theirs, and its
+  // public feed gives complete, structured jobs at no cost.
+  const ats = detectATS(careers.html, careers.url);
+  if (ats) {
+    const board = await discoverCompany({ company: company.name, careerUrl: careers.url, ...ats });
+    return { status: board.jobs.length ? "ok" : "no-jobs", careersUrl: careers.url, postings: [], boardJobs: board.jobs };
+  }
+  const found = [];
+  const take = (posting, page) => {
+    // A careers link that ends on a job portal is not the employer's own page.
+    if (typeof posting?.title !== "string" || notEmployer.test(new URL(page.url).hostname)) return;
+    if (roleFor(posting.title, plain(posting.description || ""))) found.push({ posting, page });
+  };
+  for (const posting of jobObjects(careers.html)) take(posting, careers);
+  if (!found.length) {
+    for (const link of detailLinks(careers.html, careers.url)) {
+      try {
+        const page = await readPublicPage(link, env);
+        for (const posting of jobObjects(page.html)) take(posting, page);
+      } catch (error) {
+        if (error instanceof BlockedError) break;
+      }
+    }
+  }
+  // Still nothing structured: the AI reads the careers page itself.
+  if (!found.length)
+    for (const posting of await aiPostings(careers, env, "", spend)) take(posting, careers);
+  return { status: found.length ? "ok" : "no-jobs", careersUrl: careers.url, postings: found };
+}
+
+export async function checkCompanies(db, env, { limit = 15, now = Date.now() } = {}) {
+  const due = (await db.prepare("SELECT * FROM companies WHERE next_check_at<=? ORDER BY next_check_at ASC LIMIT ?")
+    .bind(now, limit).all()).results;
+  const counts = { checked: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, errors: 0 };
+  const spend = async (kind, query) => {
+    const ticket = await spendSearch(db, env, kind, query, { now });
+    if (ticket.ok) counts.aiReads++;
+    return ticket.ok;
+  };
+  for (const company of due) {
+    let result;
+    try {
+      result = await readCareers(company, env, spend);
+    } catch (error) {
+      result = { status: error instanceof BlockedError ? "blocked" : "error", postings: [], note: error.message };
+    }
+    counts.checked++;
+    let jobs = 0;
+    // Board jobs carry their own requisition ids; the daily run rechecks the eligible ones.
+    for (const job of result.boardJobs || []) {
+      await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload
+        WHERE jobs.status<>'verified'`)
+        .bind(job.id, job.status, job.checkedAt, JSON.stringify({ ...job, foundBy: "company-finder" })).run();
+      await recordSource(db, job.id, job.officialUrl, "official");
+      jobs++;
+      if (job.status === "rejected") counts.blocked++;
+      else counts.held++;
+    }
+    for (const { posting, page } of result.postings) {
+      const verdict = judgePosting(posting, page.url, company.name);
+      if (verdict.outcome === "rejected") {
+        counts.blocked++;
+        continue;
+      }
+      // A careers page reached from the company's own site is the employer's page.
+      let job = await officialJob(page, posting, company.name, env, page.url);
+      job = { ...job, careerUrl: company.website, foundBy: "company-finder",
+        research: { checkedAt: Date.now(), outcome: verdict.outcome, evidenceUrl: page.url,
+          evidenceText: verdict.evidenceText, note: verdict.unclear || null } };
+      if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval) {
+        job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
+        job = { ...job, ...assess(job) };
+      }
+      const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
+      if (existing?.status !== "verified")
+        await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
+          .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
+      await recordSource(db, job.id, job.officialUrl, "official");
+      jobs++;
+      if (job.status === "verified") counts.published++;
+      else counts.held++;
+    }
+    counts.jobs += jobs;
+    if (result.status === "error") counts.errors++;
+    await db.prepare("UPDATE companies SET status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,payload=? WHERE id=?")
+      .bind(result.status, result.careersUrl || null, Date.now(), now + RECHECK[result.status],
+        JSON.stringify({ jobs, note: result.note || null }), company.id).run();
+  }
+  return counts;
+}
+
+export async function companyStats(db) {
+  return (await db.prepare("SELECT status, COUNT(*) AS n FROM companies GROUP BY status").bind().all()).results
+    .reduce((all, row) => ({ ...all, [row.status]: row.n }), {});
+}

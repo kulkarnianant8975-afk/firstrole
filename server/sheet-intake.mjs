@@ -111,7 +111,7 @@ async function safeFetchHTML(url) {
   return { finalUrl, html: text.slice(0, 2_000_000) };
 }
 
-function detectATS(html, baseUrl) {
+export function detectATS(html, baseUrl) {
   const links = [...html.matchAll(/(?:href|src)\s*=\s*["']([^"']+)["']/gi)]
     .map((m) => {
       try {
@@ -138,7 +138,7 @@ function detectATS(html, baseUrl) {
   return null;
 }
 
-function findCareerPage(html, baseUrl) {
+export function findCareerPage(html, baseUrl) {
   const baseOrigin = new URL(baseUrl).origin;
   const links = [...html.matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi)]
     .map((m) => {

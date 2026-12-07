@@ -5,10 +5,14 @@ import { digest } from "./policy.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const IST = 330 * 60 * 1000;
-const DEFAULT_LIMITS = { discovery: 80, research: 60 };
+// "ai" counts paid AI page reads and "companies" the searches that find new
+// employers; both share this ledger with the web searches.
+const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 30 };
 const LIMIT_SETTINGS = {
   discovery: "FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY",
   research: "FIRSTROLE_RESEARCH_SEARCHES_PER_DAY",
+  companies: "FIRSTROLE_COMPANY_SEARCHES_PER_DAY",
+  ai: "FIRSTROLE_AI_PAGES_PER_DAY",
 };
 
 export function searchLimit(env, kind) {
