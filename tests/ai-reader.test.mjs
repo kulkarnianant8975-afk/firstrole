@@ -60,7 +60,7 @@ test("Gemini is tried first, with its key in a header and a JSON schema", async 
   const result = await extractJobs(pageInput, { GEMINI_API_KEY: "g-key", ANTHROPIC_API_KEY: "c-key" });
   assert.equal(result.provider, "gemini");
   assert.equal(result.jobs.length, 1);
-  assert.match(call.url, /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-2\.5-flash:generateContent$/);
+  assert.match(call.url, /generativelanguage\.googleapis\.com\/v1beta\/models\/gemini-3\.5-flash-lite:generateContent$/);
   assert.equal(call.init.headers["x-goog-api-key"], "g-key");
   assert.equal(call.url.includes("g-key"), false);
   assert.equal(JSON.parse(call.init.body).generationConfig.responseMimeType, "application/json");
@@ -89,4 +89,21 @@ test("when Gemini's quota ends, Claude takes over; when both end, reading waits 
   assert.equal(aiAvailable(env, now + 3000), false);
   // After midnight India time both are tried again.
   assert.equal(aiAvailable(env, Date.parse("2026-12-08T18:31:00Z")), true);
+});
+
+test("a busy Gemini is retried, then the page goes to Claude without using up Gemini for the day", async (t) => {
+  let geminiCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input, init) => {
+    if (String(input).includes("googleapis")) {
+      geminiCalls++;
+      return Response.json({ error: { status: "UNAVAILABLE" } }, { status: 503 });
+    }
+    return claudeReply(JSON.parse(init.body).model);
+  });
+  const env = { GEMINI_API_KEY: "g2", ANTHROPIC_API_KEY: "c2" };
+  const now = Date.parse("2026-12-09T06:00:00Z");
+  const result = await extractJobs(pageInput, env, { now, retryDelays: [0, 0] });
+  assert.equal(result.provider, "claude");
+  assert.equal(geminiCalls, 3);
+  assert.equal(aiAvailable({ GEMINI_API_KEY: "g2" }, now + 1000), true);
 });

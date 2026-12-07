@@ -7,7 +7,7 @@
 import { plain, validHTTPS } from "./policy.mjs";
 
 const DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5";
-const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const DAY = 24 * 60 * 60 * 1000;
 const IST = 330 * 60 * 1000;
 // Job pages are short; long pages are cut here to bound the cost of one read.
@@ -15,6 +15,8 @@ const MAX_PAGE_CHARS = 24_000;
 const MAX_LINKS = 150;
 
 export class QuotaError extends Error {}
+// The provider is busy right now (overloaded or failing); try the next one.
+class BusyError extends Error {}
 
 // Providers in the order they are tried.
 export function aiProviders(env) {
@@ -146,9 +148,12 @@ const GEMINI_SCHEMA = {
   required: ["jobs"],
 };
 
-async function askGemini(content, env) {
+async function askGemini(content, env, { retryDelays = [2000, 6000] } = {}) {
   const model = env.FIRSTROLE_GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const response = await fetch(
+  let response;
+  // Gemini often answers 503 when busy; it usually clears within seconds.
+  for (let attempt = 0; ; attempt++) {
+    response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: "POST",
       headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
@@ -159,7 +164,11 @@ async function askGemini(content, env) {
       }),
       signal: AbortSignal.timeout(60_000),
     });
+    if (response.status < 500 || attempt >= retryDelays.length) break;
+    await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+  }
   if (response.status === 429) throw new QuotaError("Gemini's daily quota is used up.");
+  if (response.status >= 500) throw new BusyError(`Gemini is busy (HTTP ${response.status}).`);
   if (!response.ok) throw new Error(`Gemini returned HTTP ${response.status}.`);
   const data = await response.json();
   const candidate = data.candidates?.[0];
@@ -198,7 +207,7 @@ async function askClaude(content, env) {
 
 // Returns { jobs, refused, provider }. Throws QuotaError when every provider is out
 // of quota for today. hint names the vacancy the caller is looking for, if any.
-export async function extractJobs(page, env, { hint = "", now = Date.now() } = {}) {
+export async function extractJobs(page, env, { hint = "", now = Date.now(), retryDelays } = {}) {
   const text = plain(page.html).slice(0, MAX_PAGE_CHARS);
   const links = pageLinks(page.html, page.url);
   const content = [
@@ -210,12 +219,17 @@ export async function extractJobs(page, env, { hint = "", now = Date.now() } = {
     ...links.map((link) => `${link.label} -> ${link.url}`),
     "</links>",
   ].join("\n");
+  let busy = null;
   for (const provider of aiProviders(env)) {
     if ((exhaustedUntil.get(provider) || 0) > now) continue;
     let reply;
     try {
-      reply = provider === "gemini" ? await askGemini(content, env) : await askClaude(content, env);
+      reply = provider === "gemini" ? await askGemini(content, env, { retryDelays }) : await askClaude(content, env);
     } catch (error) {
+      if (error instanceof BusyError) {
+        busy = error;
+        continue;
+      }
       if (!(error instanceof QuotaError)) throw error;
       exhaustedUntil.set(provider, nextIndiaMidnight(now));
       continue;
@@ -229,5 +243,6 @@ export async function extractJobs(page, env, { hint = "", now = Date.now() } = {
     }
     return { jobs: verifyExtraction(parsed.jobs, text, links), refused: false, provider };
   }
+  if (busy) throw busy;
   throw new QuotaError("Every AI provider is out of quota until tomorrow.");
 }

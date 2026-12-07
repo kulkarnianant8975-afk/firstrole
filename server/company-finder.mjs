@@ -95,20 +95,26 @@ export async function findCompanies(db, env, { now = Date.now() } = {}) {
   return { added, searches };
 }
 
+// Job pages linked from a careers page: links named like a job in the four tracks
+// come first (careers lists often link titles only), then job-shaped addresses.
 function detailLinks(html, base) {
   const origin = new URL(base).origin;
-  const links = new Set();
-  for (const match of String(html).matchAll(/\bhref\s*=\s*["']([^"'#]+)["']/gi)) {
+  const named = [], shaped = [];
+  const seen = new Set();
+  for (const match of String(html).matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     let url;
     try {
-      url = new URL(match[1].replace(/&amp;/g, "&"), base);
+      url = new URL(match[1].replace(/&amp;/g, "&").replace(/\\+$/, ""), base);
     } catch {
       continue;
     }
-    if (url.origin === origin && jobPath.test(url.pathname) && url.href !== base) links.add(url.href);
-    if (links.size >= MAX_DETAIL_PAGES) break;
+    if (url.origin !== origin || url.href === base || seen.has(url.href)) continue;
+    seen.add(url.href);
+    const label = plain(match[2]);
+    if (label && roleFor(label)) named.push({ url: url.href, label });
+    else if (jobPath.test(url.pathname)) shaped.push({ url: url.href, label });
   }
-  return [...links];
+  return [...named, ...shaped].slice(0, MAX_DETAIL_PAGES);
 }
 
 // Reads one company's careers page and the job pages it links to. Returns the
@@ -138,14 +144,18 @@ async function readCareers(company, env, spend) {
   if (!found.length) {
     for (const link of detailLinks(careers.html, careers.url)) {
       try {
-        const page = await readPublicPage(link, env);
-        for (const posting of jobObjects(page.html)) take(posting, page);
+        const page = await readPublicPage(link.url, env);
+        const postings = jobObjects(page.html);
+        for (const posting of postings) take(posting, page);
+        // A job page without structured data is read by the AI, named after its link.
+        if (!postings.length && link.label)
+          for (const posting of await aiPostings(page, env, link.label, spend)) take(posting, page);
       } catch (error) {
         if (error instanceof BlockedError) break;
       }
     }
   }
-  // Still nothing structured: the AI reads the careers page itself.
+  // Still nothing: the AI reads the careers page itself.
   if (!found.length)
     for (const posting of await aiPostings(careers, env, "", spend)) take(posting, careers);
   return { status: found.length ? "ok" : "no-jobs", careersUrl: careers.url, postings: found };

@@ -134,7 +134,7 @@ rules as every other official job; ones asking for experience are blocked.
   once, without images, fonts or media. The container is limited to 1.5 GB.
 - AI reading is used only for pages without structured data, up to
   `FIRSTROLE_AI_PAGES_PER_DAY` (default 30). Gemini (`GEMINI_API_KEY`,
-  `FIRSTROLE_GEMINI_MODEL`, default `gemini-2.5-flash`) is tried first; when it
+  `FIRSTROLE_GEMINI_MODEL`, default `gemini-3.5-flash-lite`) is tried first; when it
   answers that its quota is used up, Claude (`ANTHROPIC_API_KEY`,
   `FIRSTROLE_AI_MODEL`, default `claude-haiku-5-5`) is used until midnight India
   time; when both are out, pages wait for the next day. One key per provider. Page text is passed as data, cut at
