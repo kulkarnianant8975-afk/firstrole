@@ -120,10 +120,11 @@ export async function authenticateRequest(request, env = {}) {
       };
     }
   }
+  // The keyless local identity is staff, so it must be switched on explicitly.
   if (
+    env.FIRSTROLE_ALLOW_LOCAL_PREVIEW === "1" &&
     env.NODE_ENV !== "production" &&
-    !env.GOOGLE_CLIENT_ID &&
-    env.FIRSTROLE_ALLOW_LOCAL_PREVIEW !== "0"
+    !env.GOOGLE_CLIENT_ID
   ) {
     return { id: "local-preview-owner", email: "", name: "Local preview" };
   }

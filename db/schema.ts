@@ -77,3 +77,16 @@ export const preferences = sqliteTable("preferences", {
   payload: text("payload").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+export const subscriptions = sqliteTable(
+  "subscriptions",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    status: text("status").notNull(),
+    paidUntil: integer("paid_until").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+    payload: text("payload").notNull(),
+  },
+  (table) => [index("subscriptions_owner").on(table.owner, table.paidUntil)],
+);

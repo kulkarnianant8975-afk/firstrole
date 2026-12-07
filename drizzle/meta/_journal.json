@@ -29,6 +29,13 @@
       "when": 1794729565461,
       "tag": "0003_verification_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796636346997,
+      "tag": "0004_subscriptions",
+      "breakpoints": true
     }
   ]
 }

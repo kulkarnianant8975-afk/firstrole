@@ -32,6 +32,10 @@ function db() {
     },
   };
 }
+function subscribe(d, owner, paidUntil = Date.now() + 86400000) {
+  d.sql.prepare("INSERT INTO subscriptions VALUES (?,?,?,?,?,?,?)")
+    .run("sub_test" + owner.replace(/\W/g, ""), owner, "active", paidUntil, Date.now(), Date.now(), "{}");
+}
 function req(path, body, owner = "owner") {
   return new Request("https://firstrole.test/api" + path, {
     method: body === undefined ? "GET" : "POST",
@@ -307,6 +311,7 @@ test("student state exposes only verified jobs and hides operational records", a
   for (const job of [verified, { id: "secret-review", title: "Unverified lead", status: "review", checkedAt: Date.now() }])
     d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
   const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", BRAVE_SEARCH_API_KEY: "test" };
+  subscribe(d, "student");
   const data = await (await handleAPI(req("/state", undefined, "student"), env)).json();
   assert.equal(data.user.role, "student");
   assert.deepEqual(data.jobs.map((job) => job.id), ["verified"]);
@@ -512,6 +517,7 @@ test("FIRSTROLE_AUTO_APPROVE_OFFICIAL=1 auto-publishes eligible official jobs wh
     res = await (await advanceDaily(env)).json();
   } while (res.status === "running");
   assert.equal(res.status, "completed");
+  subscribe(d, "student-1");
   const studentState = await (await handleAPI(req("/state", undefined, "student-1"), env)).json();
   assert.equal(studentState.jobs.length, 1);
   assert.equal(studentState.jobs[0].title, "Python Developer");

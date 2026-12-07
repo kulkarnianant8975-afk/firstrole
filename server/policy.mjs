@@ -1,4 +1,4 @@
-export const POLICY_VERSION = "strict-fresher-1";
+export const POLICY_VERSION = "strict-fresher-2";
 export const MAX_AGE = 24 * 60 * 60 * 1000;
 export const TRACKS = [
   "Java Developer",
@@ -20,13 +20,20 @@ export function plain(html = "") {
     .replace(/\s+/g, " ")
     .trim();
 }
+// Titles that mention a track but are not engineering or analysis jobs.
+const notTrackWork =
+  /\b(?:recruit\w*|talent acquisition|trainer|instructor|faculty|teacher|tutor|mentor|writer|content|evangelist|advocate)\b/;
+const notDeveloperWork =
+  /\b(?:sales|marketing|support|customer success|business development|operations|ops)\b/;
 export function roleFor(title, description = "") {
   const s = title.toLowerCase(),
     d = description.toLowerCase();
+  if (notTrackWork.test(s)) return null;
   if (/data\s*(scientist|science)|machine learning/.test(s))
     return "Data Science";
   if (/data\s*analyst|business intelligence|analytics analyst/.test(s))
     return "Data Analyst";
+  if (notDeveloperWork.test(s)) return null;
   if (/\bpython\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Python Developer";
   if (/\bjava\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
@@ -37,8 +44,10 @@ export function roleFor(title, description = "") {
   }
   return null;
 }
+// Each phrase must state fresher eligibility on its own. Bare mentions such as
+// "new graduates" or "for freshers" also appear in senior and negated text.
 const zero =
-  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|for)\s+freshers?|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking)\s+(?:[\w-]+\s+){0,6}(?:fresh|recent)\s+graduates?\s+to join|(?:if you are a )?(?:recent|new|university)\s+graduates?\b|new\s+grads?\b|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[456]\s*(?:batch|pass[- ]?outs?|graduates?)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\+?\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience)\b/i;
+  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience)\b/i;
 // Accept unambiguous calendar dates from official listing text only.
 export function postingDates(description) {
   function extract(label) {
@@ -137,7 +146,7 @@ export function assess(job, now = Date.now()) {
     };
   // Fail closed on ranges, contradictory clauses, written numbers and months. Human review cannot override these rules.
   const numeric =
-    /\b(?:[1-9]\d*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several)\s*(?:\+|[-–—]\s*\d+)?\s*(?:years?|months?)\b.{0,65}\b(?:experience|work|professional|industry)\b|\bexperience\b.{0,35}\b(?:[1-9]\d*|one|two|three|four|five)\s*\+?\s*(?:years?|months?)\b|\b0\s*[-–—to]+\s*[1-9]\d*\s*(?:years?|months?)|\b(?:not\s+(?:suitable|open|eligible)\s+for\s+freshers|freshers\s+(?:are\s+)?not|experienced\s+(?:candidates|professionals)\s+only)\b/gi;
+    /\b(?:[1-9]\d*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d*|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d*\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
   if (numeric.test(t))
     return {
       status: "review",

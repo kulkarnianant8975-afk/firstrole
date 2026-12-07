@@ -6,8 +6,10 @@ import {
   publicOrigin,
   withAuthenticatedHeaders,
 } from "../server/auth.mjs";
+import { handleRazorpayWebhook } from "../server/billing.mjs";
 
 const port = Number(process.env.PORT || 8790);
+const WEBHOOK_PATH = "/billing/razorpay-webhook";
 
 function writeResponseHeaders(res, response) {
   const headers = {};
@@ -23,15 +25,20 @@ function writeResponseHeaders(res, response) {
 
 createServer(async (req, res) => {
   try {
-    let body = "";
+    // Payment webhooks carry full payment entities; everything else stays small.
+    const limit = req.url === WEBHOOK_PATH ? 256_000 : 16000;
+    const parts = [];
+    let size = 0;
     for await (const part of req) {
-      body += part;
-      if (body.length > 16000) {
+      size += part.length;
+      if (size > limit) {
         res.writeHead(413);
         res.end();
         return;
       }
+      parts.push(part);
     }
+    const body = Buffer.concat(parts).toString("utf8");
     const rawRequest = new Request(`http://${req.headers.host || "127.0.0.1"}${req.url}`, {
       method: req.method,
       headers: new Headers(req.headers),
@@ -63,6 +70,9 @@ createServer(async (req, res) => {
       } catch {
         response = Response.json({ ok: false, db: "error" }, { status: 503 });
       }
+    }
+    if (!response && req.url === WEBHOOK_PATH && req.method === "POST") {
+      response = await handleRazorpayWebhook(baseRequest, env);
     }
     if (!response && (req.url.startsWith("/auth/") || req.url === "/privacy")) {
       response = await handleAuth(baseRequest, env);

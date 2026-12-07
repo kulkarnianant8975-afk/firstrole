@@ -14,7 +14,7 @@ Two employer sources are configured in `config/company-sources.json`: Razorpay a
 
 ## Run locally
 
-For the website and continuous employer worker together, run `npm run local:engine`
+For the website and continuous employer worker together, run `npm run local:preview-engine`
 and open http://127.0.0.1:8791. Keep that process and computer running. Both
 processes use the same `.local/preview.sqlite` database. Ctrl+C stops both;
 an unexpected process exit stops the pair instead of leaving a misleading partial service.
@@ -33,13 +33,34 @@ npm test
 npm run preview
 ```
 
-Open the Local URL printed by the server, normally http://127.0.0.1:8790. This loopback preview uses a local administrator identity; do not expose this development server publicly. The generated Worker uses Sites authentication headers and requires signed-in identity for API access.
+Open the Local URL printed by the server, normally http://127.0.0.1:8790. `npm run preview` sets `FIRSTROLE_ALLOW_LOCAL_PREVIEW=1`, which signs you in as local staff without Google. Without that flag, or with `NODE_ENV=production`, there is no keyless identity. Use `npm run local:preview-engine` for the same with the background worker. The generated Worker uses Sites authentication headers and requires signed-in identity for API access.
 
 Run the background worker with `npm run jobs:run`. It resumes an interrupted search, then starts the current four-hour window if it has not run yet. Repeated calls in the same window reuse its result. The local preview and runner use public employer sources from `config/company-sources.json` when COMPANY_SOURCES is absent.
 
 For frontend editing, keep `npm run preview` running on port 8790 and run `npm run dev` in another terminal. Vite proxies `/api` to the preview server. Production and local databases are separate. Local records live in ignored `.local/preview.sqlite`.
 
 To configure local server secrets, create an untracked `.env` from `.env.example`, then start `node --env-file=.env scripts/preview.mjs`. In hosted environments use native server secret settings. Never use `VITE_` variables for credentials.
+
+## Student subscription (Razorpay)
+
+Students need an active ₹99/month subscription to see jobs, saved jobs and company
+contacts. Unpaid students see only the subscribe screen. Staff are never charged.
+
+1. In Razorpay (live mode, KYC complete), create a plan under Subscriptions → Plans:
+   ₹99, every 1 month. Copy its `plan_…` ID.
+2. Create API keys under Account & Settings → API Keys.
+3. Add a webhook to `https://firstrole.pioneersdma.in/billing/razorpay-webhook` with a
+   strong secret and these events: `subscription.activated`, `subscription.charged`,
+   `subscription.pending`, `subscription.halted`, `subscription.cancelled`,
+   `subscription.completed`, `subscription.paused`, `subscription.resumed`.
+4. Set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_PLAN_ID` and
+   `RAZORPAY_WEBHOOK_SECRET` in the server `.env`, then restart.
+
+Access is granted only from Razorpay-signed data: the checkout signature for the
+first month, then signed `subscription.charged` webhooks for each renewal. Paid time
+never shrinks. Cancelling stops future charges and keeps the month already paid.
+Refunds are not automated; a refunded student keeps access until their paid date.
+Use test-mode keys and a test plan to try the flow before going live.
 
 ## Connect discovery
 

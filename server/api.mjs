@@ -8,6 +8,7 @@ import {
   inspectATSRequisition,
   read,
 } from "./providers.mjs";
+import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
 const json = (body, status = 200) =>
   Response.json(body, {
     status,
@@ -351,7 +352,17 @@ export async function handleAPI(request, env) {
         throw err("Request is too large.", 413);
     }
     const db = env.DB;
+    if (path === "/api/billing" || path.startsWith("/api/billing/"))
+      return await handleBilling(request, env, { owner, path });
+    // Students see jobs, saved jobs and contacts only with a paid subscription.
+    const subscription = staff ? null : {
+      ...(await subscriptionFor(db, owner)),
+      configured: billingConfigured(env),
+      priceInr: monthlyPrice(env),
+    };
+    const paid = staff || subscription.active;
     if (path === "/api/jobs" && request.method === "GET") {
+      if (!paid) throw err("An active FirstRole subscription is required.", 402);
       const track = url.searchParams.get("track");
       if (track && !TRACKS.includes(track)) throw err("Choose a supported role.");
       const rawLimit = Number(url.searchParams.get("limit") || 25);
@@ -382,6 +393,24 @@ export async function handleAPI(request, env) {
     if (path === "/api/leads/import" && request.method === "POST") {
       const body=await request.json();
       return json(await collectLeads(db,registry(env),body.leads));
+    }
+    if (path === "/api/state" && request.method === "GET" && !paid) {
+      const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
+      return json({
+        paywall: true,
+        subscription,
+        jobs: [], review: [], runs: [], saved: [], contacts: [], referrals: [], connections: [],
+        user: {
+          name: request.headers.get("oai-authenticated-user-name") || "Student workspace",
+          ...(request.headers.get("oai-authenticated-user-email")
+            ? { email: request.headers.get("oai-authenticated-user-email") }
+            : {}),
+          role: "student",
+        },
+        preferences: preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences,
+        pipeline: { lastCheckedAt: null, status: "not-started" },
+        canSearch: false,
+      });
     }
     if (path === "/api/state" && request.method === "GET") {
       const [rows, reviewRows, runs, saved, contacts, refs, coverage] = await Promise.all([
@@ -451,6 +480,7 @@ export async function handleAPI(request, env) {
         pipeline: { lastCheckedAt: runs.length ? Math.max(...runs.map(r=>r.updated_at)) : null,
           status: runs.reduce((latest, run) => !latest || run.updated_at > latest.updated_at ? run : latest, null)?.status || "not-started" },
         canSearch: staff && (!!env.BRAVE_SEARCH_API_KEY || registry(env).length > 0),
+        ...(subscription ? { subscription } : {}),
       });
     }
     if ((path === "/api/preferences" || path === "/api/profile") && request.method === "GET") {
@@ -541,6 +571,7 @@ export async function handleAPI(request, env) {
       const { jobId, saved } = await request.json();
       if (typeof jobId !== "string" || typeof saved !== "boolean")
         throw err("A job and saved state are required.");
+      if (!paid) throw err("An active FirstRole subscription is required.", 402);
       const job = await jobBy(db, jobId);
       if (saved && !staff && !visible(job)) throw err("Only currently verified jobs can be saved.", 409);
       const id = owner + ":" + jobId;

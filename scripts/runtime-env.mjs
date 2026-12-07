@@ -6,5 +6,6 @@ export const env = {
   ...process.env,
   DB: adapter,
   COMPANY_SOURCES: process.env.COMPANY_SOURCES || sources,
-  FIRSTROLE_STAFF_IDS: process.env.FIRSTROLE_STAFF_IDS || 'local-preview-owner',
+  FIRSTROLE_STAFF_IDS: process.env.FIRSTROLE_STAFF_IDS ||
+    (process.env.FIRSTROLE_ALLOW_LOCAL_PREVIEW === '1' ? 'local-preview-owner' : ''),
 };

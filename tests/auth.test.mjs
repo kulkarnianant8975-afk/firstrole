@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import {
+  authenticateRequest,
   handleAuth,
   signToken,
   verifyToken,
@@ -45,7 +46,9 @@ test("signed session tokens reject tampering and expiration", async () => {
   const verified = await verifyToken(token, secret);
   assert.equal(verified.id, "google:123");
 
-  const tampered = token.slice(0, -1) + (token.endsWith("A") ? "B" : "A");
+  // Change a middle signature character; the last one can differ only in padding bits.
+  const at = token.length - 10;
+  const tampered = token.slice(0, at) + (token[at] === "A" ? "B" : "A") + token.slice(at + 1);
   assert.equal(await verifyToken(tampered, secret), null);
   assert.equal(await verifyToken(token, secret, Date.now() + 120_000), null);
 });
@@ -171,4 +174,18 @@ test("logout requires same origin and clears session cookie", async () => {
   );
   assert.equal(ok.status, 200);
   assert.ok(ok.headers.get("set-cookie").includes("Max-Age=0"));
+});
+
+test("the keyless local identity needs an explicit opt-in and never runs in production", async () => {
+  const request = new Request("http://127.0.0.1:8790/api/state");
+  assert.equal(await authenticateRequest(request, {}), null);
+  assert.equal(await authenticateRequest(request, { FIRSTROLE_ALLOW_LOCAL_PREVIEW: "0" }), null);
+  assert.equal(
+    await authenticateRequest(request, { FIRSTROLE_ALLOW_LOCAL_PREVIEW: "1", NODE_ENV: "production" }),
+    null,
+  );
+  assert.equal(
+    (await authenticateRequest(request, { FIRSTROLE_ALLOW_LOCAL_PREVIEW: "1" }))?.id,
+    "local-preview-owner",
+  );
 });

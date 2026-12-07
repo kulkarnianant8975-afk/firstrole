@@ -80,8 +80,10 @@ test("expired verified record is suppressed at read time", () =>
 for (const phrase of [
   "Open to recent graduates.",
   "Ideal for 2025 batch passouts.",
-  "0+ years of experience required.",
   "Graduate Engineer Trainee program.",
+  "We are hiring freshers for our Pune office.",
+  "Campus hiring for the 2026 batch. Experience with Spring Boot 2.0+ is a plus.",
+  "Open to freshers.",
 ]) {
   test("accepts standard fresher/graduate phrasing: " + phrase, () =>
     assert.equal(
@@ -90,3 +92,39 @@ for (const phrase of [
     ),
   );
 }
+for (const phrase of [
+  "This role is not for freshers.",
+  "We are not hiring freshers for this role.",
+  "Freshers need not apply.",
+  "Campus hiring is not applicable. Lateral hires only.",
+  "0+ years of experience.",
+  "You will mentor new graduates joining the team.",
+  "Responsible for onboarding university graduates.",
+  "You will mentor new graduates. Three-plus years building services.",
+  "Freshers are welcome. Strong background in distributed systems over the past decade.",
+  "Freshers are welcome. 2+ yrs of experience with Java.",
+]) {
+  test("holds negated or experienced phrasing: " + phrase, () =>
+    assert.notEqual(
+      assess({ ...good(), description: "Full-time India role. " + phrase }, now).status,
+      "verified",
+    ),
+  );
+}
+for (const title of [
+  "Python Graduate Recruiter",
+  "Java Developer Advocate",
+  "Associate, Java Platform Support",
+  "Graduate Trainee - Python (Sales Ops)",
+  "Data Science Trainer",
+])
+  test("non-engineering title is outside the tracks: " + title, () =>
+    assert.equal(roleFor(title, "Java Python"), null));
+for (const [title, track] of [
+  ["Associate Software Engineer", "Java Developer"],
+  ["Python Developer Trainee", "Python Developer"],
+  ["Marketing Data Analyst", "Data Analyst"],
+  ["Graduate Data Scientist", "Data Science"],
+])
+  test("engineering title keeps its track: " + title, () =>
+    assert.equal(roleFor(title, "Java"), track));

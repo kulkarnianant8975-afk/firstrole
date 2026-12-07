@@ -124,6 +124,97 @@ function matchesPreferences(job, preferences) {
     location.includes(preferences.location.toLowerCase())
   );
 }
+const shortDate = (t) =>
+  new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+let checkoutScript;
+function loadCheckout() {
+  checkoutScript ??= new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve(window.Razorpay);
+    script.onerror = () => {
+      checkoutScript = null;
+      script.remove();
+      reject(new Error("The payment window could not load. Check your connection and try again."));
+    };
+    document.head.appendChild(script);
+  });
+  return checkoutScript;
+}
+function Paywall({ user, subscription, onPaid, onSignOut }) {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState("");
+  const lapsed = Boolean(subscription?.paidUntil) && !subscription.active;
+  async function subscribe() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const [Razorpay, started] = await Promise.all([
+        loadCheckout(),
+        api("/billing/subscribe", {}),
+      ]);
+      await new Promise((resolve, reject) => {
+        const checkout = new Razorpay({
+          key: started.keyId,
+          subscription_id: started.subscriptionId,
+          name: "FirstRole",
+          description: `Verified fresher jobs · ₹${started.priceInr}/month`,
+          prefill: { name: user?.name || "", email: user?.email || "" },
+          theme: { color: "#155e4d" },
+          handler: (response) => api("/billing/verify", response).then(resolve, reject),
+          modal: { ondismiss: () => reject(new Error("Payment was cancelled.")) },
+        });
+        // Razorpay keeps its window open so the student can retry another method.
+        checkout.on("payment.failed", (response) =>
+          setMessage(response.error?.description || "The payment failed. Try another method."));
+        checkout.open();
+      });
+      await onPaid();
+    } catch (e) {
+      setMessage(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="access-screen">
+      <section className="access-card">
+        <span className="brand-mark">
+          <ArrowUpRight size={23} />
+        </span>
+        <h1>FirstRole</h1>
+        <p>
+          {lapsed
+            ? `Your subscription ended on ${shortDate(subscription.paidUntil)}. Subscribe again to see verified jobs.`
+            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, verified on each employer's official careers page."}
+        </p>
+        <ul className="paywall-points">
+          <li><Check size={15} /> Only roles that explicitly accept freshers</li>
+          <li><Check size={15} /> Rechecked on the official source within the last 24 hours</li>
+          <li><Check size={15} /> Save jobs and match them to your skills</li>
+        </ul>
+        {subscription?.configured ? (
+          <>
+            <button className="button primary" disabled={busy} onClick={subscribe}>
+              {busy && <Loader2 size={15} className="spin" />}
+              Subscribe · ₹{subscription.priceInr}/month
+            </button>
+            <small className="paywall-note">
+              Renews monthly by UPI Autopay or card. Cancel any time; you keep
+              access until the end of the month you paid for.
+            </small>
+          </>
+        ) : (
+          <p role="status">Subscriptions open soon. Please check back shortly.</p>
+        )}
+        {message && <p role="alert" className="paywall-error">{message}</p>}
+        <button type="button" className="text-button paywall-signout" onClick={onSignOut}>
+          Sign out{user?.email ? ` (${user.email})` : ""}
+        </button>
+      </section>
+    </main>
+  );
+}
 function App() {
   const [page, setPage] = useState("discover"),
     [live, setLive] = useState(blank),
@@ -571,6 +662,32 @@ function App() {
       </main>
     );
   }
+  async function signOut() {
+    await fetch("/auth/logout", { method: "POST" });
+    setLive(blank);
+    setStateStatus("signed-out");
+  }
+  async function cancelRenewal() {
+    if (!window.confirm(`Stop automatic renewal? You keep access until ${shortDate(live.subscription.paidUntil)}.`))
+      return;
+    try {
+      await api("/billing/cancel", {});
+      await refresh();
+      tell("Renewal cancelled. You will not be charged again.");
+    } catch (e) {
+      tell(e.message);
+    }
+  }
+  if (live.paywall) {
+    return (
+      <Paywall
+        user={live.user}
+        subscription={live.subscription}
+        onPaid={refresh}
+        onSignOut={signOut}
+      />
+    );
+  }
   return (
     <div className="app-shell">
       <aside className={`sidebar ${mobile ? "is-open" : ""}`}>
@@ -691,15 +808,18 @@ function App() {
                 {live.user.name || live.user.email}
               </span>
             )}
-            <button
-              type="button"
-              className="text-button"
-              onClick={async () => {
-                await fetch("/auth/logout", { method: "POST" });
-                setLive(blank);
-                setStateStatus("signed-out");
-              }}
-            >
+            {isStudent && live.subscription?.active && (
+              <span className="banner-detail">
+                {live.subscription.renews ? "Renews" : "Access until"}{" "}
+                {shortDate(live.subscription.paidUntil)}
+              </span>
+            )}
+            {isStudent && live.subscription?.renews && (
+              <button type="button" className="text-button" onClick={cancelRenewal}>
+                Cancel renewal
+              </button>
+            )}
+            <button type="button" className="text-button" onClick={signOut}>
               Sign out
             </button>
             <div className="top-avatar">
