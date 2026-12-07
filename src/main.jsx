@@ -142,7 +142,11 @@ function App() {
     [busy, setBusy] = useState(false),
     [mobile, setMobile] = useState(false),
     [reviewed, setReviewed] = useState(false),
-    [filterOpen, setFilterOpen] = useState(false);
+    [filterOpen, setFilterOpen] = useState(false),
+    [reviewFilter, setReviewFilter] = useState("eligible"),
+    [reviewQuery, setReviewQuery] = useState(""),
+    [contactFilter, setContactFilter] = useState("all"),
+    [contactQuery, setContactQuery] = useState("");
   const runLock = useRef(false),
     mounted = useRef(true),
     toastTimer = useRef();
@@ -802,35 +806,71 @@ function App() {
                 </div>
               )}
               {isStaff && page === "discover" && (
-                <div className="stats-grid">
-                  <Stat
-                    label="Verified fresher roles"
-                    value={data.jobs.length}
-                    icon={ShieldCheck}
-                    note="Official source + fresher check"
-                    color="green"
-                  />
-                  <Stat
-                    label="Career tracks"
-                    value="04"
-                    icon={Briefcase}
-                    note="Built for your IT students"
-                  />
-                  <Stat
-                    label="Saved for later"
-                    value={data.saved.length}
-                    icon={Bookmark}
-                    note="Your next steps, in one place"
-                  />
-                  <Stat
-                    label="Held for review"
-                    value={data.review.length}
-                    icon={FileSearch}
-                    note="Kept out of the student feed"
-                    color="amber"
-                    onClick={() => navigate("review")}
-                  />
-                </div>
+                <>
+                  <div className="stats-grid">
+                    <Stat
+                      label="Verified live roles"
+                      value={data.jobs.length}
+                      icon={ShieldCheck}
+                      note="Active in student feed"
+                      color="green"
+                    />
+                    <Stat
+                      label="Ready for approval"
+                      value={data.review.filter((j) => j.eligibleForApproval).length}
+                      icon={CheckCircle2}
+                      note="Passed official checks"
+                      color="green"
+                      onClick={() => {
+                        setReviewFilter("eligible");
+                        navigate("review");
+                      }}
+                    />
+                    <Stat
+                      label="Held / in review"
+                      value={data.review.length}
+                      icon={FileSearch}
+                      note="Quarantined from students"
+                      color="amber"
+                      onClick={() => navigate("review")}
+                    />
+                    <Stat
+                      label="Employer contacts"
+                      value={data.contacts.filter((c) => c.verified !== false).length}
+                      icon={Building2}
+                      note={`${data.contacts.length} total tracked`}
+                      onClick={() => navigate("companies")}
+                    />
+                  </div>
+                  {data.coverage?.length > 0 && (
+                    <section className="corp-table-wrap" style={{ marginBottom: 24 }}>
+                      <table className="corp-table">
+                        <thead>
+                          <tr>
+                            <th>Track Pipeline</th>
+                            <th>Total Leads</th>
+                            <th>Official Checked</th>
+                            <th>Verified Live</th>
+                            <th>In Review</th>
+                            <th>Rejected</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.coverage.map((row) => (
+                            <tr key={row.track}>
+                              <td><b>{row.track}</b></td>
+                              <td>{row.leads}</td>
+                              <td>{row.matched}</td>
+                              <td><span className="badge green">{row.verified}</span></td>
+                              <td><span className="badge amber">{row.held}</span></td>
+                              <td><span className="badge neutral">{row.rejected}</span></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </section>
+                  )}
+                </>
               )}
               <div
                 className={`content-grid${isStaff ? "" : " student-content-grid"}`}
@@ -1182,65 +1222,144 @@ function App() {
               </div>
             </>
           )}
-          {isStaff && page === "review" && (
-            <>
-              <div className="notice">
-                <ShieldCheck size={19} />
-                <div>
-                  <b>Student visibility is protected.</b>
-                  <p>
-                    Review never overrides the fresher rules. A fresh official
-                    recheck and complete staff review are required before a role
-                    can be published.
-                  </p>
+          {isStaff && page === "review" && (() => {
+            const eligibleItems = data.review.filter((j) => j.eligibleForApproval);
+            const heldItems = data.review.filter((j) => j.status !== "rejected" && !j.eligibleForApproval);
+            const rejectedItems = data.review.filter((j) => j.status === "rejected");
+            const activeTab =
+              reviewFilter === "eligible" && !eligibleItems.length && data.review.length
+                ? "all"
+                : reviewFilter;
+            const pool =
+              activeTab === "eligible"
+                ? eligibleItems
+                : activeTab === "review"
+                  ? heldItems
+                  : activeTab === "rejected"
+                    ? rejectedItems
+                    : data.review;
+            const q = reviewQuery.trim().toLowerCase();
+            const shown = q
+              ? pool.filter((j) =>
+                  [j.company, j.title, j.track, j.reason, j.source]
+                    .filter(Boolean)
+                    .join(" ")
+                    .toLowerCase()
+                    .includes(q),
+                )
+              : pool;
+            return (
+              <>
+                <div className="notice">
+                  <ShieldCheck size={19} />
+                  <div>
+                    <b>Verification &amp; Compliance Queue</b>
+                    <p>
+                      Only roles passing official source ownership, India eligibility,
+                      and zero-experience checks can enter the student feed.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              {data.review.length ? (
-                <div className="review-list">
-                  {data.review.map((j) => (
-                    <article key={j.id}>
-                      <div className="review-icon">
-                        <FileSearch size={22} />
-                      </div>
-                      <div>
-                        <div className="review-title">
-                          <h3>{j.title}</h3>
-                          <span
-                            className={`badge ${j.status === "rejected" ? "red" : "amber"}`}
-                          >
-                            {j.status === "rejected"
-                              ? "Excluded"
-                              : "Needs review"}
-                          </span>
-                        </div>
-                        <span className="muted">
-                          {j.company} · {j.track}
-                        </span>
-                        <p>{j.reason}</p>
-                      </div>
+                <div className="corp-toolbar">
+                  <div className="admin-tabs" style={{ marginBottom: 0 }}>
+                    {[
+                      ["eligible", `Ready to Publish (${eligibleItems.length})`],
+                      ["review", `Needs Review (${heldItems.length})`],
+                      ["rejected", `Excluded (${rejectedItems.length})`],
+                      ["all", `All (${data.review.length})`],
+                    ].map(([id, label]) => (
                       <button
-                        className="button secondary"
-                        onClick={() => {
-                          setSelected(j);
-                          setReviewed(false);
-                        }}
+                        key={id}
+                        className={`admin-tab ${activeTab === id ? "active" : ""}`}
+                        onClick={() => setReviewFilter(id)}
                       >
-                        View evidence <ArrowUpRight size={15} />
+                        {label}
                       </button>
-                    </article>
-                  ))}
+                    ))}
+                  </div>
+                  <label className="search-input">
+                    <Search size={16} />
+                    <input
+                      value={reviewQuery}
+                      onChange={(e) => setReviewQuery(e.target.value)}
+                      placeholder="Filter by company, role, track, or reason…"
+                    />
+                  </label>
                 </div>
-              ) : (
-                <Empty
-                  icon={ShieldCheck}
-                  title="The review queue is clear."
-                  text="When a search finds uncertain, mixed-experience or incomplete listings, they will appear here."
-                  action="Discover jobs"
-                  onAction={() => navigate("discover")}
-                />
-              )}
-            </>
-          )}
+                {shown.length ? (
+                  <div className="corp-table-wrap">
+                    <table className="corp-table">
+                      <thead>
+                        <tr>
+                          <th>Company &amp; Role</th>
+                          <th>Track</th>
+                          <th>Source</th>
+                          <th>Status</th>
+                          <th>Verification Note</th>
+                          <th>Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shown.slice(0, 100).map((j) => (
+                          <tr key={j.id}>
+                            <td>
+                              <b>{j.title}</b>
+                              <div className="muted" style={{ fontSize: 12.5 }}>{j.company}</div>
+                            </td>
+                            <td>{j.track || "Unmapped"}</td>
+                            <td>{j.source || "Web"}</td>
+                            <td>
+                              <span
+                                className={`badge ${
+                                  j.eligibleForApproval
+                                    ? "green"
+                                    : j.status === "rejected"
+                                      ? "red"
+                                      : "amber"
+                                }`}
+                              >
+                                {j.eligibleForApproval
+                                  ? "Ready"
+                                  : j.status === "rejected"
+                                    ? "Excluded"
+                                    : "Held"}
+                              </span>
+                            </td>
+                            <td style={{ maxWidth: 320, fontSize: 12.5, color: "#4b5b55" }}>
+                              {j.reason}
+                            </td>
+                            <td>
+                              <button
+                                className="button secondary"
+                                style={{ padding: "6px 12px", fontSize: 12.5 }}
+                                onClick={() => {
+                                  setSelected(j);
+                                  setReviewed(false);
+                                }}
+                              >
+                                Inspect <ArrowUpRight size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <Empty
+                    icon={ShieldCheck}
+                    title="No items in this review filter."
+                    text="Try switching tabs or clearing your search query."
+                    action="Show all"
+                    onAction={() => {
+                      setReviewFilter("all");
+                      setReviewQuery("");
+                    }}
+                  />
+                )}
+              </>
+            );
+          })()}
           {isStaff && page === "connections" && (
             <>
               <div className="connection-grid">
@@ -1328,9 +1447,9 @@ function App() {
                 <div className="setting-row">
                   <div>
                     <b>Search schedule</b>
-                    <p>Run and resume searches from this workspace</p>
+                    <p>Continuous discovery, ATS rechecks, sheet sync, and IMAP alerts</p>
                   </div>
-                  <span>Manual · no recurring schedule</span>
+                  <span>Automated · Every 4 hours (IST)</span>
                 </div>
               </section>
             </>
@@ -1538,7 +1657,122 @@ function App() {
                   </p>
                 </div>
               </div>
-              {data.contacts.length ? (
+              {isStaff && data.contacts.length > 0 ? (() => {
+                const verifiedContacts = data.contacts.filter((c) => c.verified !== false);
+                const heldContacts = data.contacts.filter((c) => c.verified === false);
+                const pool =
+                  contactFilter === "verified"
+                    ? verifiedContacts
+                    : contactFilter === "held"
+                      ? heldContacts
+                      : data.contacts;
+                const q = contactQuery.trim().toLowerCase();
+                const shown = q
+                  ? pool.filter((c) =>
+                      [c.company, c.email, c.hrPhone, c.location, c.type, c.reason]
+                        .filter(Boolean)
+                        .join(" ")
+                        .toLowerCase()
+                        .includes(q),
+                    )
+                  : pool;
+                return (
+                  <>
+                    <div className="corp-toolbar">
+                      <div className="admin-tabs" style={{ marginBottom: 0 }}>
+                        {[
+                          ["all", `All (${data.contacts.length})`],
+                          ["verified", `Verified (${verifiedContacts.length})`],
+                          ["held", `Held / Unverified (${heldContacts.length})`],
+                        ].map(([id, label]) => (
+                          <button
+                            key={id}
+                            className={`admin-tab ${contactFilter === id ? "active" : ""}`}
+                            onClick={() => setContactFilter(id)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <label className="search-input">
+                        <Search size={16} />
+                        <input
+                          value={contactQuery}
+                          onChange={(e) => setContactQuery(e.target.value)}
+                          placeholder="Search company, email, phone, or city…"
+                        />
+                      </label>
+                    </div>
+                    <div className="corp-table-wrap">
+                      <table className="corp-table">
+                        <thead>
+                          <tr>
+                            <th>Company</th>
+                            <th>Location</th>
+                            <th>HR Email</th>
+                            <th>HR Phone</th>
+                            <th>Status</th>
+                            <th>Careers / Network</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {shown.map((c) => (
+                            <tr key={c.id}>
+                              <td>
+                                <b>{c.company}</b>
+                                <div className="muted" style={{ fontSize: 12 }}>{c.type}</div>
+                              </td>
+                              <td>{c.location || "—"}</td>
+                              <td>
+                                {c.email ? (
+                                  <a href={`mailto:${c.email}`} style={{ color: "var(--green)", fontWeight: 500 }}>
+                                    {c.email}
+                                  </a>
+                                ) : (
+                                  <span className="muted">—</span>
+                                )}
+                              </td>
+                              <td>{c.hrPhone || <span className="muted">—</span>}</td>
+                              <td>
+                                <span className={`badge ${c.verified === false ? "amber" : "green"}`}>
+                                  {c.verified === false ? "Held" : "Verified"}
+                                </span>
+                                {c.reason && c.verified === false && (
+                                  <div className="muted" style={{ fontSize: 11.5, maxWidth: 220 }}>{c.reason}</div>
+                                )}
+                              </td>
+                              <td>
+                                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                                  {safeLink(c.careerUrl) && (
+                                    <a
+                                      className="button secondary"
+                                      style={{ padding: "5px 10px", fontSize: 12 }}
+                                      href={safeLink(c.careerUrl)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                    >
+                                      Careers <ArrowUpRight size={13} />
+                                    </a>
+                                  )}
+                                  {live.connections.some((item) => item.id === "happenstance" && item.state === "Configured") && (
+                                    <button
+                                      className="text-button"
+                                      disabled={busy}
+                                      onClick={() => referrals(null, c)}
+                                    >
+                                      Referrals
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })() : data.contacts.length ? (
                 <div className="company-grid">
                   {data.contacts.map((c, i) => (
                     <article className="company-card" key={c.id}>
