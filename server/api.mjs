@@ -5,6 +5,7 @@ import {
   discoverCompany,
   discoverWeb,
   inspectOne,
+  inspectATSRequisition,
   read,
 } from "./providers.mjs";
 const json = (body, status = 200) =>
@@ -182,8 +183,11 @@ async function executeTask(db, env, task) {
     const company = registry(env).find((source) =>
       source.provider === old.provider && (source.board === old.board || (source.provider === "official-html" && source.careerUrl === old.careerUrl)));
     try {
-      if (!company) throw new Error("The approved employer source is no longer configured.");
-      let fresh = await inspectOne(company, old.requisitionId);
+      let fresh = company
+        ? await inspectOne(company, old.requisitionId)
+        : old.provider && old.board && old.requisitionId && old.provider !== "official-html"
+          ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
+          : (() => { throw new Error("The approved employer source is no longer configured."); })();
       const autoApprove = env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" &&
         assess(fresh).eligibleForApproval === true;
       fresh.staffReviewed = autoApprove || Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);

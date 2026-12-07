@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardMapping, discoverCompany, fetchPublicFeedLeads, inspectOne, leadSignals} from '../server/providers.mjs';
+import {boardMapping, discoverCompany, fetchPublicFeedLeads, inspectOne, leadSignals, parseATSUrl} from '../server/providers.mjs';
 import {postingDates, assess} from '../server/policy.mjs';
 const company={careerUrl:'https://employer.example/careers',board:'employer',provider:'greenhouse'};
 test('only exact employer-linked boards establish source ownership',()=>{
@@ -22,11 +22,12 @@ test('constructed board URL requires matching declaration and documented API use
 test('Workable checks the employer board link and exact published requisition', async (t) => {
   const source = {...company, provider: 'workable'};
   const board = 'https://apply.workable.com/employer/';
+  const recentPublished = new Date(Date.now() - 5 * 86400_000).toISOString().slice(0, 10);
   const posting = {
     shortcode: '5ECD7A5EAB', title: 'Associate Data Scientist',
     description: 'We are looking for fresh graduates to join our team.',
     country: 'India', city: 'Pune', employment_type: 'Full-time',
-    published_on: '2026-07-06',
+    published_on: recentPublished,
   };
   let jobs = [posting];
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -37,7 +38,7 @@ test('Workable checks the employer board link and exact published requisition', 
   assert.equal(boardMapping('<a href="https://apply.workable.com/other/">Jobs</a>', source), null);
   assert.equal((await discoverCompany(source)).jobs[0].independentCheck, false);
   const checked = await inspectOne(source, posting.shortcode);
-  assert.equal(checked.postedDate, '2026-07-06');
+  assert.equal(checked.postedDate, recentPublished);
   assert.equal(checked.closingDate, null);
   assert.equal(assess(checked).eligibleForApproval, true);
   assert.equal(assess({...checked, description: posting.description + ' Requires 2 years of industry experience.'}).eligibleForApproval, undefined);
@@ -168,4 +169,13 @@ test('fetchPublicFeedLeads filters India-eligible fresher tracks and skips senio
   assert.equal(leads.length, 2);
   assert.equal(leads[0].officialUrl, 'https://boards.greenhouse.io/acme/jobs/123');
   assert.equal(leads[1].company, 'Pune Analytics');
+});
+test('parseATSUrl recognizes direct Greenhouse, Lever, Workable, Ashby and SmartRecruiters URLs', () => {
+  assert.deepEqual(parseATSUrl('https://boards.greenhouse.io/acme/jobs/12345'), {
+    provider: 'greenhouse', board: 'acme', id: '12345', careerUrl: 'https://boards.greenhouse.io/acme',
+  });
+  assert.deepEqual(parseATSUrl('https://jobs.lever.co/acme/11111111-2222-3333-4444-555555555555'), {
+    provider: 'lever', board: 'acme', id: '11111111-2222-3333-4444-555555555555', careerUrl: 'https://jobs.lever.co/acme',
+  });
+  assert.equal(parseATSUrl('https://www.linkedin.com/jobs/view/123/'), null);
 });

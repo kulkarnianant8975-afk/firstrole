@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {discoverOfficialHTML, inspectOfficialHTML, verifyDiscoveredLead} from '../server/lead-intake.mjs';
 const company={company:'Example Employer',provider:'official-html',careerUrl:'https://employer.example/careers'};
 const lead={company:company.company,title:'Data Analyst',url:'https://in.linkedin.com/jobs/view/123',officialUrl:'https://employer.example/careers/data-analyst'};
-const posting={'@type':'JobPosting',title:'Data Analyst',hiringOrganization:{name:company.company},description:'Full-time. Freshers are welcome. No prior experience is required.',employmentType:'FULL_TIME',jobLocation:{address:{addressCountry:'IN',addressLocality:'Pune'}},datePosted:'2026-01-01'};
+const recentDate=new Date(Date.now()-5*86400_000).toISOString().slice(0,10);
+const posting={'@type':'JobPosting',title:'Data Analyst',hiringOrganization:{name:company.company},description:'Full-time. Freshers are welcome. No prior experience is required.',employmentType:'FULL_TIME',jobLocation:{address:{addressCountry:'IN',addressLocality:'Pune'}},datePosted:recentDate};
 test('unmapped LinkedIn employer remains an unverified lead',async()=>{
  const r=await verifyDiscoveredLead(lead,[]);assert.equal(r.status,'review');assert.equal(r.official,false);
 });
@@ -12,7 +13,7 @@ test('unrelated official URL cannot establish vacancy evidence',async()=>{
 });
 test('exact official vacancy gets independent evidence and remains held for first review',async t=>{
  t.mock.method(globalThis,'fetch',async url=>new Response(String(url)===company.careerUrl?'<a href="/careers/data-analyst">Apply</a>':`<script type="application/ld+json">${JSON.stringify(posting)}</script>`));
- const r=await verifyDiscoveredLead(lead,[company]);assert.equal(r.official,true);assert.equal(r.independentCheck,true);assert.equal(r.eligibleForApproval,true);assert.equal(r.status,'review');assert.equal(r.postedDate,'2026-01-01');
+ const r=await verifyDiscoveredLead(lead,[company]);assert.equal(r.official,true);assert.equal(r.independentCheck,true);assert.equal(r.eligibleForApproval,true);assert.equal(r.status,'review');assert.equal(r.postedDate,recentDate);
 });
 test('a similarly titled vacancy at the wrong employer is held',async t=>{
  t.mock.method(globalThis,'fetch',async url=>new Response(String(url)===company.careerUrl?'<a href="/careers/data-analyst">Apply</a>':`<script type="application/ld+json">${JSON.stringify({...posting,hiringOrganization:{name:'Other company'}})}</script>`));

@@ -1,4 +1,4 @@
-import { read, inspectOne, discoverCompany, leadSignals, careerContact } from "./providers.mjs";
+import { read, inspectOne, inspectATSRequisition, parseATSUrl, discoverCompany, leadSignals, careerContact } from "./providers.mjs";
 import {
   assess,
   digest,
@@ -217,12 +217,28 @@ export async function verifyDiscoveredLead(lead, companies, catalogs = new Map()
   const company = companies.find(
     (c) => canonical(c.company) === canonical(lead.company),
   );
-  if (!company)
+  if (!company) {
+    const atsTarget = parseATSUrl(lead.officialUrl || lead.url);
+    if (atsTarget) {
+      try {
+        const job = await inspectATSRequisition(
+          atsTarget.provider,
+          atsTarget.board,
+          atsTarget.id,
+          lead.company,
+          atsTarget.careerUrl,
+        );
+        return { ...job, ...assess(job), discoveryUrl: lead.url, signals: base.signals, sourceKind: base.sourceKind };
+      } catch (error) {
+        return { ...base, officialUrl: lead.officialUrl || lead.url, reason: error.message };
+      }
+    }
     return {
       ...base,
       reason:
         "Employer identity and its official careers URL need confirmation.",
     };
+  }
   let officialUrl = lead.officialUrl;
   try {
     if (!validHTTPS(officialUrl)) {

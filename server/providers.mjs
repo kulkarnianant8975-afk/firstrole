@@ -508,6 +508,88 @@ export function leadSignals(description, employerHost) {
   return signals;
 }
 
+export function parseATSUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "https:") return null;
+    const parts = u.pathname.split("/").filter(Boolean);
+    if (["boards.greenhouse.io", "job-boards.greenhouse.io"].includes(u.hostname) &&
+        parts.length === 3 && parts[1] === "jobs" && /^\d+$/.test(parts[2])) {
+      return { provider: "greenhouse", board: parts[0], id: parts[2], careerUrl: `https://${u.hostname}/${parts[0]}` };
+    }
+    if (u.hostname === "jobs.lever.co" && parts.length === 2 && /^[a-f0-9-]{36}$/i.test(parts[1])) {
+      return { provider: "lever", board: parts[0], id: parts[1], careerUrl: `https://jobs.lever.co/${parts[0]}` };
+    }
+    if (u.hostname === "apply.workable.com" && parts.length === 3 && parts[1] === "j" && /^[A-Z0-9]{10}$/.test(parts[2])) {
+      return { provider: "workable", board: parts[0], id: parts[2], careerUrl: `https://apply.workable.com/${parts[0]}` };
+    }
+    if (u.hostname === "jobs.ashbyhq.com" && parts.length >= 2 && /^[a-zA-Z0-9-]+$/.test(parts[1])) {
+      return { provider: "ashby", board: parts[0], id: parts[1], careerUrl: `https://jobs.ashbyhq.com/${parts[0]}` };
+    }
+    if ((u.hostname === "jobs.smartrecruiters.com" || u.hostname === "careers.smartrecruiters.com") &&
+        parts.length >= 2 && /^[a-zA-Z0-9-]+$/.test(parts[1])) {
+      return { provider: "smartrecruiters", board: parts[0], id: parts[1].split("-")[0], careerUrl: `https://${u.hostname}/${parts[0]}` };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function inspectATSRequisition(provider, board, id, companyName, careerUrl) {
+  const c = {
+    company: companyName || board,
+    provider,
+    board,
+    careerUrl: careerUrl || `https://${provider}.example/${board}`,
+  };
+  if (provider === "workable") {
+    const first = (await workableJobs(c)).get(id);
+    if (!first) throw new Error("This vacancy is absent from the employer's published jobs list.");
+    const second = (await workableJobs(c)).get(id);
+    const evidence = workableEvidence(first);
+    if (!second || evidence !== workableEvidence(second))
+      throw new Error("The official listing changed during the second check.");
+    return { ...second, independentCheck: true, hash: await digest(evidence) };
+  }
+  if (provider === "ashby") {
+    const first = (await ashbyJobs(c)).get(id);
+    if (!first) throw new Error("This vacancy is absent from the employer's published jobs list.");
+    const second = (await ashbyJobs(c)).get(id);
+    const evidence = workableEvidence(first);
+    if (!second || evidence !== workableEvidence(second))
+      throw new Error("The official listing changed during the second check.");
+    return { ...second, independentCheck: true, hash: await digest(evidence) };
+  }
+  if (provider === "smartrecruiters") {
+    const detailUrl = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(board)}/postings/${encodeURIComponent(id)}`;
+    const first = normalizeSmartRecruiters(JSON.parse(await read(detailUrl)), c);
+    const second = normalizeSmartRecruiters(JSON.parse(await read(detailUrl)), c);
+    const evidence = workableEvidence(first);
+    if (first.requisitionId !== String(id) || evidence !== workableEvidence(second))
+      throw new Error("Official listing changed during the second check. Keep this vacancy in review.");
+    return { ...second, independentCheck: true, hash: await digest(evidence) };
+  }
+  const url = boardURL(c) + "/" + encodeURIComponent(id) + (provider === "lever" ? "?mode=json" : "");
+  const first = normalize(JSON.parse(await read(url)), c, true);
+  const second = normalize(JSON.parse(await read(url)), c, true);
+  if (first.requisitionId !== String(id) || second.requisitionId !== String(id))
+    throw new Error("The source returned a different requisition.");
+  if (
+    first.description !== second.description ||
+    first.title !== second.title ||
+    first.location !== second.location ||
+    first.employment !== second.employment ||
+    first.officialUrl !== second.officialUrl
+  )
+    throw new Error("Official listing changed during the second check. Keep this vacancy in review.");
+  second.independentCheck = true;
+  second.hash = await digest(
+    JSON.stringify([second.title, second.description, second.location, second.employment, second.officialUrl]),
+  );
+  return second;
+}
+
 function exactBoardLead(url, companies) {
   const {hostname, pathname} = new URL(url);
   const parts = pathname.split("/").filter(Boolean);
@@ -561,7 +643,10 @@ function indexedIdentity(rawTitle) {
 
 export async function discoverWeb(track, key, companies = [], scope = {}) {
   const language = `("${track}" OR "${alternateRoles[track]}")`;
-  const eligibility = '(fresher OR "fresh graduate" OR "0 years" OR "no experience" OR "entry level" OR trainee)';
+  const isATS = /^(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|apply\.workable\.com|jobs\.ashbyhq\.com|jobs\.smartrecruiters\.com)$/.test(scope.domain || "");
+  const eligibility = isATS
+    ? '(junior OR associate OR graduate OR entry OR fresher OR trainee OR "0 years")'
+    : '(fresher OR "fresh graduate" OR "0 years" OR "no experience" OR "entry level" OR trainee)';
   const query = `${language} ${eligibility} India` +
     (scope.region ? " " + scope.region : "") + (scope.domain ? " site:" + scope.domain : "");
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
@@ -589,14 +674,24 @@ export async function discoverWeb(track, key, companies = [], scope = {}) {
     if (!sourceUrl || seen.has(sourceUrl)) continue;
     seen.add(sourceUrl);
     const match = exactBoardLead(sourceUrl, companies);
+    const atsFallback = !match ? parseATSUrl(sourceUrl) : null;
     const description = plain(r.description);
     const signals = leadSignals(description, match
       ? new URL(match.company.careerUrl).hostname.replace(/^www\./, "")
       : null);
-    // Bound additional official requests per discovery step.
-    if (match && !jobs.some((job) => job.officialCheckAttempted)) {
+    // Bound additional official requests per discovery step (up to 5 per search page).
+    const attemptedCount = jobs.filter((job) => job.officialCheckAttempted).length;
+    if ((match || atsFallback) && attemptedCount < 5) {
       try {
-        const official = await inspectOne(match.company, match.id);
+        const official = match
+          ? await inspectOne(match.company, match.id)
+          : await inspectATSRequisition(
+              atsFallback.provider,
+              atsFallback.board,
+              atsFallback.id,
+              identity.company !== "Employer to confirm" ? identity.company : atsFallback.board,
+              atsFallback.careerUrl,
+            );
         jobs.push({...official, ...assess(official), discoveryUrl: sourceUrl,
           signals, officialCheckAttempted: true});
         continue;

@@ -88,6 +88,11 @@ export function assess(job, now = Date.now()) {
   const today = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
   if (job.postedDate && String(job.postedDate).slice(0, 10) > today)
     return { status: "review", reason: "The employer's posted date is in the future." };
+  if (job.postedDate && !job.closingDate) {
+    const postedMs = Date.parse(String(job.postedDate).slice(0, 10));
+    if (Number.isFinite(postedMs) && now - postedMs > 60 * 24 * 60 * 60 * 1000)
+      return { status: "review", reason: "The employer's posted date is older than 60 days without a closing deadline." };
+  }
   if (job.closingDate && job.closingDate < today)
     return { status: "rejected", reason: "The published application deadline has passed." };
   if (job.openingDate && job.openingDate > today)

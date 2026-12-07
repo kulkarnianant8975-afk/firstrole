@@ -273,7 +273,9 @@ export async function syncSheetSources(db, env = {}) {
   let jobsFound = 0;
   const now = Date.now();
 
-  for (const row of rows.slice(0, 50)) {
+  let processed = 0;
+  for (const row of rows) {
+    if (processed >= 50) break;
     const candidateUrl = row.website.startsWith("http://")
       ? row.website.replace(/^http:\/\//i, "https://")
       : row.website;
@@ -286,6 +288,7 @@ export async function syncSheetSources(db, env = {}) {
         continue;
       }
     }
+    processed++;
     const verified = await verifySheetCompany(row);
     const { sourceConfig, ...contactRecord } = verified;
     await db

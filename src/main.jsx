@@ -2008,16 +2008,40 @@ function App() {
               </small>
             </div>
             <div className="detail-section">
-              <h3>Verification trail</h3>
+              <h3>4-Step Verification Process</h3>
               {[
-                ["Official company source", selected.sourceLinked],
-                ["Independent vacancy recheck", selected.independentCheck],
-                ["Complete staff review", selected.staffReviewed],
-              ].map(([label, ok]) => (
+                [
+                  "1. Source Discovery",
+                  Boolean(selected.source || selected.discoveryUrl),
+                  selected.source || "Discovered lead",
+                ],
+                [
+                  "2. Official ATS / Careers Ownership",
+                  Boolean(selected.official && selected.sourceLinked),
+                  selected.provider ? `${selected.provider} verified` : "Awaiting official link",
+                ],
+                [
+                  "3. Double-Check & Integrity Hash",
+                  Boolean(selected.independentCheck),
+                  selected.hash ? `SHA-256 ${selected.hash.slice(0, 12)}…` : "Pending recheck",
+                ],
+                [
+                  "4. Fresher & India Policy Gate",
+                  selected.status === "verified" || Boolean(selected.eligibleForApproval),
+                  selected.status === "verified"
+                    ? `Published (${selected.reviewedBy || "verified"})`
+                    : selected.eligibleForApproval
+                      ? "Eligible for publish"
+                      : "Held / Excluded",
+                ],
+              ].map(([label, ok, detail]) => (
                 <div className="check-row" key={label}>
-                  {ok ? <CheckCircle2 size={17} /> : <Clock size={17} />}
-                  <span>{label}</span>
-                  <b>{ok ? "Confirmed" : "Pending"}</b>
+                  {ok ? <CheckCircle2 size={17} style={{ color: "var(--green)" }} /> : <Clock size={17} />}
+                  <div>
+                    <span>{label}</span>
+                    <div className="muted" style={{ fontSize: 12 }}>{detail}</div>
+                  </div>
+                  <b className={`badge ${ok ? "green" : "amber"}`}>{ok ? "Passed" : "Pending"}</b>
                 </div>
               ))}
             </div>
