@@ -114,7 +114,7 @@ export default function LoginPage({ signInUrl }) {
               <dd>{stats ? stats.checkedThisWeek : "—"}</dd>
             </div>
             <div>
-              <dt>Fake “fresher” jobs blocked</dt>
+              <dt>Experienced jobs filtered out</dt>
               <dd>{stats ? stats.blockedThisWeek : "—"}</dd>
             </div>
           </dl>

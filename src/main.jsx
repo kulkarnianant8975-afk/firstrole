@@ -160,8 +160,8 @@ function TrustStrip({ trust }) {
     <div className="trust-strip" role="note">
       <ShieldCheck size={17} />
       <span>
-        This week FirstRole checked <b>{trust.checkedThisWeek}</b> jobs and blocked{" "}
-        <b>{trust.blockedThisWeek}</b> that were advertised to freshers but asked for experience
+        This week FirstRole checked <b>{trust.checkedThisWeek}</b> jobs and filtered out{" "}
+        <b>{trust.blockedThisWeek}</b> that asked for experience
         {trust.companiesWatched ? (
           <>
             {" "}· watching <b>{trust.companiesWatched}</b> company careers pages

@@ -699,7 +699,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
           {page === "jobs" && live.trust?.checkedThisWeek > 0 && (
             <div className="sa-trust" role="note">
               <ShieldCheck size={18} strokeWidth={1.75} />
-              <span><b>{live.trust.blockedThisWeek}</b> fake “fresher” jobs blocked this week, out of {live.trust.checkedThisWeek} checked.</span>
+              <span><b>{live.trust.blockedThisWeek}</b> of {live.trust.checkedThisWeek} jobs checked this week were filtered out for asking for experience.</span>
             </div>
           )}
         </div>
