@@ -414,11 +414,14 @@ export async function handleAPI(request, env) {
       });
     }
     if (path === "/api/state" && request.method === "GET") {
-      const [rows, reviewRows, runs, saved, contacts, refs, coverage] = await Promise.all([
+      const [rows, reviewRows, leadRows, runs, saved, contacts, refs, coverage] = await Promise.all([
         all(db, "SELECT * FROM jobs WHERE status='verified' AND checked_at>=? ORDER BY checked_at DESC LIMIT 500",
           Date.now() - LEAD_MAX_AGE),
         staff ? all(db, "SELECT * FROM jobs WHERE status<>'verified' OR checked_at<? ORDER BY checked_at DESC LIMIT 500",
           Date.now() - LEAD_MAX_AGE) : [],
+        // Leads are loaded separately so rejected rows cannot crowd them out of the 500 above.
+        staff ? all(db, `SELECT * FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
+          AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`) : [],
         all(
           db,
           "SELECT * FROM runs WHERE owner=? OR owner=? ORDER BY created_at DESC LIMIT 20",
@@ -438,7 +441,8 @@ export async function handleAPI(request, env) {
       const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
       return json({
         jobs: jobs.filter((j) => visible(j)),
-        review: (staff ? [...jobs, ...reviewRows.map(decode)] : [])
+        review: (staff ? [...new Map([...jobs, ...reviewRows.map(decode), ...leadRows.map(decode)]
+          .map((j) => [j.id, j])).values()] : [])
           .filter((j) => !visible(j))
           .map((j) =>
             j.status === "verified"

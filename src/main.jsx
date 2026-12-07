@@ -777,7 +777,9 @@ function App() {
             >
               <ShieldCheck size={19} />
               <span>Verification review</span>
-              {data.review.length > 0 && <small>{data.review.length}</small>}
+              {data.review.some((j) => j.leadReady || j.eligibleForApproval) && (
+                <small>{data.review.filter((j) => j.leadReady || j.eligibleForApproval).length}</small>
+              )}
             </button>
             <button
               className={`nav-item ${page === "connections" ? "active" : ""}`}
@@ -983,12 +985,15 @@ function App() {
                       }}
                     />
                     <Stat
-                      label="Held / in review"
-                      value={data.review.length}
+                      label="Leads to check"
+                      value={data.review.filter((j) => j.leadReady).length}
                       icon={FileSearch}
-                      note="Quarantined from students"
+                      note="From LinkedIn, Naukri and the web"
                       color="amber"
-                      onClick={() => navigate("review")}
+                      onClick={() => {
+                        setReviewFilter("leads");
+                        navigate("review");
+                      }}
                     />
                     <Stat
                       label="Employer contacts"
@@ -1461,7 +1466,7 @@ function App() {
                         </tr>
                       </thead>
                       <tbody>
-                        {shown.slice(0, 100).map((j) => (
+                        {shown.slice(0, 600).map((j) => (
                           <tr key={j.id}>
                             <td>
                               <b>{j.title}</b>

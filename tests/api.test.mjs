@@ -574,3 +574,17 @@ test("official vacancies cannot be published through the checked-lead shortcut",
     { track: "Java Developer", checks: { linkOpen: true, companyReal: true, fresher: true, india: true } }), env);
   assert.equal(response.status, 409);
 });
+
+test("every lead reaches staff even when hundreds of newer rejected rows exist", async () => {
+  const d = db();
+  const insert = d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)");
+  const old = Date.now() - 86400000;
+  insert.run("lead-old", "review", old, JSON.stringify({ id: "lead-old", title: "Java Developer", official: false,
+    discoveryUrl: "https://www.linkedin.com/jobs/view/9/", status: "review", checkedAt: old }));
+  for (let i = 0; i < 600; i++)
+    insert.run("rejected-" + i, "rejected", Date.now(), JSON.stringify({ id: "rejected-" + i, title: "Senior Engineer",
+      official: false, status: "rejected", checkedAt: Date.now() }));
+  const state = await (await handleAPI(req("/state"), { DB: d, FIRSTROLE_STAFF_IDS: "owner" })).json();
+  assert.equal(state.review.filter((j) => j.leadReady).map((j) => j.id).join(), "lead-old");
+  assert.equal(new Set(state.review.map((j) => j.id)).size, state.review.length);
+});
