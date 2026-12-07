@@ -173,3 +173,23 @@ for (const title of ["Hi Anant,", "33 new jobs match your preferences.", "Mechan
 for (const title of ["Software Engineer", "Associate Software Engineer", "Data Engineer", "SDE 1",
   "Python Developer Trainee", "Junior Data Analyst"])
   test("IT title worth a staff check: " + title, () => assert.equal(outsideTracks(title), false));
+import { leadExclusion } from "../server/policy.mjs";
+for (const lead of [
+  { title: "[Remote] Backend Engineer | Build Scalable Systems", location: "Tokyo" },
+  { title: "Developer Technology Engineer - New College Graduate 2027", location: "Shenzhen" },
+  { title: "Staff Software Engineer", location: "Pune Division" },
+  { title: "Software Engineer II", location: "Bengaluru" },
+  { title: "Development Engineer 3", location: "Chennai" },
+  { title: "Mechanical Design Engineer", location: "Pune" },
+])
+  test("lead kept out of the staff queue: " + lead.title + " / " + lead.location, () =>
+    assert.notEqual(leadExclusion(lead), null));
+for (const lead of [
+  { title: "Associate Software Engineer", location: "Greater Bengaluru Area" },
+  { title: "Python Developer", location: "Pune, Maharashtra, India" },
+  { title: "Junior Data Analyst", location: "Remote" },
+  { title: "SDE 1", location: "" },
+  { title: "Graduate Engineer Trainee - Java", location: "Noida" },
+])
+  test("lead reaches the staff queue: " + lead.title + " / " + lead.location, () =>
+    assert.equal(leadExclusion(lead), null));

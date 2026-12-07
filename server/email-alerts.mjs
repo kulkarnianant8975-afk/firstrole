@@ -1,4 +1,4 @@
-import { plain, roleFor, outsideTracks } from "./policy.mjs";
+import { plain, roleFor, leadExclusion } from "./policy.mjs";
 
 export function canonicalJobURL(raw) {
   try {
@@ -41,24 +41,10 @@ function textNodes(html) {
     .filter((t) => t && t !== "&nbsp;" && !/^\d(?:\.\d)?$/.test(t));
 }
 function exclusion(lead) {
-  if (
-    /\b(senior|sr\.?|lead|principal|manager|architect|intern|internship)\b/i.test(
-      lead.title,
-    )
-  )
-    return "Alert title indicates an experienced role or internship.";
-  if (outsideTracks(lead.title))
-    return "The title is outside the four IT tracks.";
   const range = lead.url.match(/-(\d+)-to-(\d+)-years-/);
   if (range && Number(range[1]) > 0)
     return "The job-alert URL specifies required experience above zero.";
-  if (
-    /^(Japan|Singapore|Hong Kong|Malaysia|United States|United Kingdom|Australia)$/i.test(
-      lead.location.trim(),
-    )
-  )
-    return "The alert location is outside India.";
-  return null;
+  return leadExclusion(lead);
 }
 // Greeting, header and footer lines LinkedIn puts around the job cards.
 const alertChrome =

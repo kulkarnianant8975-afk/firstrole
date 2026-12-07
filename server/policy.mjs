@@ -109,6 +109,22 @@ export function outsideTracks(title = "") {
   return !itTitle.test(title) || notItTitle.test(title);
 }
 
+const indiaPlace =
+  /\b(?:india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|gurgaon|gurugram|noida|delhi|ncr|kolkata|ahmedabad|jaipur|kochi|cochin|indore|chandigarh|mohali|coimbatore|nagpur|nashik|aurangabad|thane|mysore|mysuru|bhubaneswar|lucknow|vadodara|surat|trivandrum|thiruvananthapuram|visakhapatnam|vizag|bhopal|goa|maharashtra|karnataka|telangana|tamil nadu|kerala|gujarat|haryana|uttar pradesh|west bengal|rajasthan|madhya pradesh|andhra pradesh|odisha|punjab|parbhani|nanded|latur|solapur|kolhapur)\b/i;
+// Mid-level and senior markers in a title: "Staff", "Engineer II", "Development Engineer 3".
+const experiencedTitle =
+  /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b|\b(?:engineer|developer|analyst|scientist|sde)\s*(?:ii|iii|iv|[2-9])\b/i;
+// Why a lead from a job alert or web search should not reach the staff queue.
+export function leadExclusion({ title = "", location = "" } = {}) {
+  if (experiencedTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
+    return "Alert title indicates an experienced role or internship.";
+  if (outsideTracks(title)) return "The title is outside the four IT tracks.";
+  const place = location.trim();
+  if (place && !indiaPlace.test(place) && !/^(?:remote|hybrid|on-?site|location to confirm|india eligibility to confirm)$/i.test(place))
+    return "The alert location is outside India.";
+  return null;
+}
+
 export const LEAD_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 const LEAD_CHECKS = ["linkOpen", "companyReal", "fresher", "india"];
 // Jobs from LinkedIn, Naukri and similar sites have no official board to

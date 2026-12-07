@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, outsideTracks, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, leadExclusion, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -459,7 +459,7 @@ export async function handleAPI(request, env) {
             ...j,
             // A job from LinkedIn, Naukri or the web that staff can check by hand.
             leadReady: !j.official && j.status !== "rejected" &&
-              validHTTPS(j.discoveryUrl) && !outsideTracks(j.title),
+              validHTTPS(j.discoveryUrl) && !leadExclusion(j),
           })),
         runs: (staff ? runs : []).map((r) => ({
           ...decode(r),
