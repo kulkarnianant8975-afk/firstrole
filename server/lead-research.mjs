@@ -27,7 +27,7 @@ import { isCourseSite } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch } from "./search-budget.mjs";
 import { readPublicPage } from "./page-reader.mjs";
-import { aiConfigured, extractJobs } from "./ai-reader.mjs";
+import { aiAvailable, extractJobs } from "./ai-reader.mjs";
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
@@ -175,7 +175,7 @@ export async function officialJob(page, posting, company, env, discoveryUrl) {
 
 // Asks the AI to read a page that has no structured data, within the daily AI budget.
 export async function aiPostings(page, env, hint, spend) {
-  if (!aiConfigured(env) || !(await spend("ai", page.url))) return [];
+  if (!aiAvailable(env) || !(await spend("ai", page.url))) return [];
   try {
     return (await extractJobs(page, env, { hint })).jobs.map(aiPosting);
   } catch {

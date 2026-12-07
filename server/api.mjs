@@ -12,7 +12,7 @@ import {
 import { recheckOfficialPage } from "./lead-research.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
 import { companyStats } from "./company-finder.mjs";
-import { aiConfigured } from "./ai-reader.mjs";
+import { aiConfigured, aiProviders } from "./ai-reader.mjs";
 import { browserConfigured } from "./page-reader.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
@@ -107,8 +107,8 @@ function connection(env, usage, companies = {}) {
       id: "ai",
       name: "AI reading",
       detail: aiConfigured(env)
-        ? `Reads job pages without structured data and copies the exact experience sentence. ${usage ? `Pages today: ${usage.ai.today}/${usage.ai.limit}.` : ""}`
-        : "Add ANTHROPIC_API_KEY on the server to read job pages that have no structured data.",
+        ? `Reads job pages without structured data and copies the exact experience sentence. Order: ${aiProviders(env).map((p) => (p === "gemini" ? "Gemini" : "Claude")).join(", then ")}, then wait for tomorrow. ${usage ? `Pages today: ${usage.ai.today}/${usage.ai.limit}.` : ""}`
+        : "Add GEMINI_API_KEY (free tier) and optionally ANTHROPIC_API_KEY as a backup to read job pages that have no structured data.",
       state: aiConfigured(env) ? "Configured" : "Not connected",
     },
     {

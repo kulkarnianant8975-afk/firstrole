@@ -132,9 +132,12 @@ rules as every other official job; ones asking for experience are blocked.
 - A page that is an empty JavaScript shell is opened in headless Chromium
   (`FIRSTROLE_BROWSER_PATH`, installed in the Docker image), at most two pages at
   once, without images, fonts or media. The container is limited to 1.5 GB.
-- AI reading (`ANTHROPIC_API_KEY`, model `FIRSTROLE_AI_MODEL`, default
-  `claude-opus-5-5`) is used only for pages without structured data, up to
-  `FIRSTROLE_AI_PAGES_PER_DAY` (default 30). Page text is passed as data, cut at
+- AI reading is used only for pages without structured data, up to
+  `FIRSTROLE_AI_PAGES_PER_DAY` (default 30). Gemini (`GEMINI_API_KEY`,
+  `FIRSTROLE_GEMINI_MODEL`, default `gemini-2.5-flash`) is tried first; when it
+  answers that its quota is used up, Claude (`ANTHROPIC_API_KEY`,
+  `FIRSTROLE_AI_MODEL`, default `claude-haiku-5-5`) is used until midnight India
+  time; when both are out, pages wait for the next day. One key per provider. Page text is passed as data, cut at
   24,000 characters. Claude only copies text: every excerpt and experience quote
   must appear word for word on the page or the job is dropped, and the normal
   fresher rules then decide on that text.

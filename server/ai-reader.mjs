@@ -1,17 +1,39 @@
-// AI reading for job pages that have no structured JobPosting data. Claude only
+// AI reading for job pages that have no structured JobPosting data. Gemini is
+// tried first (one key, its free daily quota), then Claude when Gemini's quota is
+// used up; when neither can answer, the page waits for the next day. The AI only
 // locates jobs and copies text; it decides nothing. Every excerpt and experience
 // quote it returns must appear word for word in the page, or the job is dropped,
 // and the normal fresher rules then run on that copied text.
 import { plain, validHTTPS } from "./policy.mjs";
 
-const DEFAULT_MODEL = "claude-opus-5-5";
+const DEFAULT_CLAUDE_MODEL = "claude-haiku-5-5";
+const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+const DAY = 24 * 60 * 60 * 1000;
+const IST = 330 * 60 * 1000;
 // Job pages are short; long pages are cut here to bound the cost of one read.
 const MAX_PAGE_CHARS = 24_000;
 const MAX_LINKS = 150;
 
-export function aiConfigured(env) {
-  return Boolean(env.ANTHROPIC_API_KEY) && env.FIRSTROLE_AI_READING !== "0";
+export class QuotaError extends Error {}
+
+// Providers in the order they are tried.
+export function aiProviders(env) {
+  if (env.FIRSTROLE_AI_READING === "0") return [];
+  return [env.GEMINI_API_KEY && "gemini", env.ANTHROPIC_API_KEY && "claude"].filter(Boolean);
 }
+
+export function aiConfigured(env) {
+  return aiProviders(env).length > 0;
+}
+
+// False when every configured provider has run out of quota for today.
+export function aiAvailable(env, now = Date.now()) {
+  return aiProviders(env).some((provider) => (exhaustedUntil.get(provider) || 0) <= now);
+}
+
+// A provider that ran out of quota is skipped until midnight India time.
+const exhaustedUntil = new Map();
+const nextIndiaMidnight = (now) => Math.floor((now + IST) / DAY) * DAY - IST + DAY;
 
 const JOB_SCHEMA = {
   type: "object",
@@ -96,14 +118,87 @@ let client = null;
 async function claude(env) {
   if (!client) {
     const { default: Anthropic } = await import("@anthropic-ai/sdk");
-    client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 2, timeout: 60_000 });
+    client = new Anthropic({
+      apiKey: env.ANTHROPIC_API_KEY,
+      maxRetries: 2,
+      timeout: 60_000,
+      // Look fetch up on each call so every request goes through the same global fetch.
+      fetch: (...args) => globalThis.fetch(...args),
+    });
   }
   return client;
 }
 
-// Returns { jobs, refused } or throws on an API failure. hint names the vacancy the
-// caller is looking for, when there is one.
-export async function extractJobs(page, env, { hint = "" } = {}) {
+// Gemini's schema format has no additionalProperties; the fields are the same.
+const GEMINI_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    jobs: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: Object.fromEntries(Object.keys(JOB_SCHEMA.properties.jobs.items.properties)
+          .map((key) => [key, { type: "STRING" }])),
+        required: JOB_SCHEMA.properties.jobs.items.required,
+      },
+    },
+  },
+  required: ["jobs"],
+};
+
+async function askGemini(content, env) {
+  const model = env.FIRSTROLE_GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM }] },
+        contents: [{ role: "user", parts: [{ text: content }] }],
+        generationConfig: { responseMimeType: "application/json", responseSchema: GEMINI_SCHEMA, temperature: 0 },
+      }),
+      signal: AbortSignal.timeout(60_000),
+    });
+  if (response.status === 429) throw new QuotaError("Gemini's daily quota is used up.");
+  if (!response.ok) throw new Error(`Gemini returned HTTP ${response.status}.`);
+  const data = await response.json();
+  const candidate = data.candidates?.[0];
+  if (!candidate || candidate.finishReason === "SAFETY" || data.promptFeedback?.blockReason)
+    return { output: null, refused: true };
+  if (candidate.finishReason === "MAX_TOKENS") throw new Error("The AI reply was cut off.");
+  return { output: (candidate.content?.parts || []).map((part) => part.text || "").join(""), refused: false };
+}
+
+async function askClaude(content, env) {
+  const model = env.FIRSTROLE_AI_MODEL || DEFAULT_CLAUDE_MODEL;
+  const anthropic = await claude(env);
+  let response;
+  try {
+    response = await anthropic.beta.messages.create({
+      model,
+      max_tokens: 16000,
+      // Server-side refusal fallback is offered for the larger models only.
+      ...(model.startsWith("claude-haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" }),
+      output_config: { effort: "low", format: { type: "json_schema", schema: JOB_SCHEMA } },
+      system: SYSTEM,
+      messages: [{ role: "user", content }],
+    });
+  } catch (error) {
+    const { default: Anthropic } = await import("@anthropic-ai/sdk");
+    if (error instanceof Anthropic.RateLimitError) throw new QuotaError("Claude's rate limit was reached.");
+    throw error;
+  }
+  if (response.stop_reason === "refusal") return { output: null, refused: true };
+  if (response.stop_reason === "max_tokens") throw new Error("The AI reply was cut off.");
+  return {
+    output: response.content.filter((block) => block.type === "text").map((block) => block.text).join(""),
+    refused: false,
+  };
+}
+
+// Returns { jobs, refused, provider }. Throws QuotaError when every provider is out
+// of quota for today. hint names the vacancy the caller is looking for, if any.
+export async function extractJobs(page, env, { hint = "", now = Date.now() } = {}) {
   const text = plain(page.html).slice(0, MAX_PAGE_CHARS);
   const links = pageLinks(page.html, page.url);
   const content = [
@@ -115,24 +210,24 @@ export async function extractJobs(page, env, { hint = "" } = {}) {
     ...links.map((link) => `${link.label} -> ${link.url}`),
     "</links>",
   ].join("\n");
-  const anthropic = await claude(env);
-  const response = await anthropic.beta.messages.create({
-    model: env.FIRSTROLE_AI_MODEL || DEFAULT_MODEL,
-    max_tokens: 16000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "low", format: { type: "json_schema", schema: JOB_SCHEMA } },
-    system: SYSTEM,
-    messages: [{ role: "user", content }],
-  });
-  if (response.stop_reason === "refusal") return { jobs: [], refused: true };
-  if (response.stop_reason === "max_tokens") throw new Error("The AI reply was cut off.");
-  const output = response.content.filter((block) => block.type === "text").map((block) => block.text).join("");
-  let parsed;
-  try {
-    parsed = JSON.parse(output);
-  } catch {
-    throw new Error("The AI reply was not valid JSON.");
+  for (const provider of aiProviders(env)) {
+    if ((exhaustedUntil.get(provider) || 0) > now) continue;
+    let reply;
+    try {
+      reply = provider === "gemini" ? await askGemini(content, env) : await askClaude(content, env);
+    } catch (error) {
+      if (!(error instanceof QuotaError)) throw error;
+      exhaustedUntil.set(provider, nextIndiaMidnight(now));
+      continue;
+    }
+    if (reply.refused) return { jobs: [], refused: true, provider };
+    let parsed;
+    try {
+      parsed = JSON.parse(reply.output);
+    } catch {
+      throw new Error("The AI reply was not valid JSON.");
+    }
+    return { jobs: verifyExtraction(parsed.jobs, text, links), refused: false, provider };
   }
-  return { jobs: verifyExtraction(parsed.jobs, text, links), refused: false };
+  throw new QuotaError("Every AI provider is out of quota until tomorrow.");
 }
