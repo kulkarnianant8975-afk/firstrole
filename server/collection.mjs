@@ -45,7 +45,8 @@ export async function collectLeads(db, companies, leads) {
       }
       const written = await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload
-        WHERE jobs.status<>'verified' AND jobs.checked_at<=excluded.checked_at`)
+        WHERE jobs.status<>'verified' AND jobs.checked_at<=excluded.checked_at
+          AND json_extract(jobs.payload,'$.research') IS NULL`)
         .bind(job.id,job.status,job.checkedAt,JSON.stringify(job)).run();
       if (!written.meta.changes) {
         counts.preserved++;

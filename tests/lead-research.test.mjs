@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, readdirSync } from "node:fs";
+import { companyTokens, isEmployerPage, titlesMatch, researchLeads } from "../server/lead-research.mjs";
+import { collectLeads } from "../server/collection.mjs";
+import { visible } from "../server/policy.mjs";
+
+function db() {
+  const sql = new DatabaseSync(":memory:");
+  for (const file of readdirSync("drizzle").filter((f) => f.endsWith(".sql")).sort())
+    sql.exec(readFileSync("drizzle/" + file, "utf8"));
+  return {
+    sql,
+    prepare(q) {
+      let args = [];
+      const s = {
+        bind(...v) { args = v; return s; },
+        async all() { return { results: sql.prepare(q).all(...args) }; },
+        async first() { return sql.prepare(q).get(...args) || null; },
+        async run() { return { meta: { changes: sql.prepare(q).run(...args).changes } }; },
+      };
+      return s;
+    },
+  };
+}
+const posting = (fields) => `<html><script type="application/ld+json">${JSON.stringify({
+  "@context": "https://schema.org", "@type": "JobPosting", employmentType: "FULL_TIME",
+  jobLocation: { "@type": "Place", address: { addressLocality: "Pune", addressCountry: "IN" } }, ...fields,
+})}</script></html>`;
+function web(t, results, pages) {
+  const searches = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.startsWith("https://api.search.brave.com/")) {
+      searches.push(new URL(url).searchParams.get("q"));
+      return Response.json({ web: { results: results.map((u) => ({ url: u })) } });
+    }
+    if (pages[url]) return new Response(pages[url], { headers: { "content-type": "text/html" } });
+    return new Response("not found", { status: 404 });
+  });
+  return searches;
+}
+function lead(d, fields) {
+  const job = { id: fields.id, title: "Software Engineer", company: "Example Startup", location: "Pune Division",
+    discoveryUrl: "https://www.linkedin.com/jobs/view/" + fields.id + "/", source: "www.linkedin.com",
+    official: false, active: false, status: "review", checkedAt: Date.now(), sourceKind: "job-alert-email", ...fields };
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
+  return job;
+}
+const env = { BRAVE_SEARCH_API_KEY: "test", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1" };
+const row = (d, id) => {
+  const r = d.sql.prepare("SELECT * FROM jobs WHERE id=?").get(id);
+  return r && { ...JSON.parse(r.payload), status: r.status };
+};
+
+test("employer pages are the company's own domain or its hiring-system account, never a copy site", () => {
+  assert.deepEqual(companyTokens("Accenture in India"), ["accenture", "accenturein"]);
+  assert.equal(isEmployerPage("https://www.accenture.com/in-en/careers/jobdetails?id=1", "Accenture in India"), true);
+  assert.equal(isEmployerPage("https://careers.hcltech.com/job/1", "HCLTech"), true);
+  assert.equal(isEmployerPage("https://medline.wd5.myworkdayjobs.com/en-US/Medline/job/1", "Medline"), true);
+  assert.equal(isEmployerPage("https://jobs.lever.co/meesho/abc", "Meesho"), true);
+  assert.equal(isEmployerPage("https://freehire.me/jobs/hcltech-iib-developer", "HCLTech"), false);
+  assert.equal(isEmployerPage("https://jobs.lever.co/otherco/abc", "Meesho"), false);
+  assert.equal(isEmployerPage("https://www.example.co.in/careers/1", "Example Startup"), true);
+  assert.equal(isEmployerPage("https://www.example.co.in/careers/1", "Global Payments"), false);
+  assert.equal(titlesMatch("Data Engineer (Snowflake, SQL, Python, Cloud)", "Data Engineer -Snowflake, SQL, Python, Cloud"), true);
+  assert.equal(titlesMatch("Data Scientist", "Sr Manager, Data Scientist Platform Lead"), false);
+});
+
+test("a copy showing years of experience rejects the lead with evidence, and a repeat alert does not undo it", async (t) => {
+  const d = db();
+  const job = lead(d, { id: "l1", title: "Custom Software Engineer", company: "Accenture in India" });
+  const searches = web(t, ["https://www.linkedin.com/jobs/view/1/", "https://jobfound.org/accenture-custom-software-engineer"], {
+    "https://jobfound.org/accenture-custom-software-engineer": posting({ title: "Custom Software Engineer",
+      hiringOrganization: { name: "Accenture" }, description: "Minimum 2 years of experience is required. Java." }),
+  });
+  const counts = await researchLeads(d, env, { pause: 0 });
+  assert.deepEqual([counts.researched, counts.rejected], [1, 1]);
+  assert.match(searches[0], /"Custom Software Engineer" Accenture in India Pune/);
+  const after = row(d, "l1");
+  assert.equal(after.status, "rejected");
+  assert.match(after.reason, /jobfound\.org/);
+  assert.equal(after.research.evidenceUrl, "https://jobfound.org/accenture-custom-software-engineer");
+  assert.match(after.research.evidenceText, /2 years/);
+  await collectLeads(d, [], [{ url: job.discoveryUrl, title: job.title, company: job.company, location: "Pune" }]);
+  assert.equal(row(d, "l1").status, "rejected");
+});
+
+test("a fresher posting on the employer's own site is published as official without staff", async (t) => {
+  const d = db();
+  lead(d, { id: "l2", title: "Associate Software Engineer", company: "Example Startup" });
+  const official = "https://careers.example.com/jobs/associate-software-engineer";
+  web(t, [official], {
+    [official]: posting({ title: "Associate Software Engineer", hiringOrganization: { name: "Example Startup" },
+      description: "Full-time role in Pune, India. Freshers are welcome. Java and SQL." }),
+  });
+  const counts = await researchLeads(d, env, { pause: 0 });
+  assert.deepEqual([counts.official, counts.published], [1, 1]);
+  assert.equal(row(d, "l2"), undefined);
+  const published = d.sql.prepare("SELECT payload FROM jobs WHERE status='verified'").all().map((r) => JSON.parse(r.payload));
+  assert.equal(published.length, 1);
+  assert.equal(published[0].officialUrl, official);
+  assert.equal(published[0].provider, "official-page");
+  assert.equal(published[0].track, "Java Developer");
+  assert.equal(published[0].reviewedBy, "auto-official-policy");
+  assert.equal(visible({ ...published[0] }), true);
+});
+
+test("an official posting without auto-approve waits for staff; a copy-only or missing job stays with staff", async (t) => {
+  const d = db();
+  lead(d, { id: "l3", title: "Associate Software Engineer", company: "Example Startup" });
+  lead(d, { id: "l4", title: "Junior Data Analyst", company: "Other Firm" });
+  lead(d, { id: "l5", title: "Python Developer", company: "Missing Co" });
+  web(t, ["https://careers.example.com/a", "https://copysite.in/other-firm-junior-data-analyst"], {
+    "https://careers.example.com/a": posting({ title: "Associate Software Engineer",
+      hiringOrganization: { name: "Example Startup" }, description: "Full-time. Freshers are welcome. Java." }),
+    "https://copysite.in/other-firm-junior-data-analyst": posting({ title: "Junior Data Analyst",
+      hiringOrganization: { name: "Other Firm" }, description: "Full-time. Freshers are welcome. SQL." }),
+  });
+  await researchLeads(d, { BRAVE_SEARCH_API_KEY: "test" }, { pause: 0 });
+  const official = d.sql.prepare("SELECT payload FROM jobs WHERE json_extract(payload,'$.provider')='official-page'").get();
+  assert.equal(JSON.parse(official.payload).eligibleForApproval, true);
+  assert.equal(JSON.parse(official.payload).status, "review");
+  assert.equal(row(d, "l4").research.outcome, "needs-staff");
+  assert.equal(row(d, "l4").status, "review");
+  assert.equal(row(d, "l5").research.outcome, "not-found");
+});
+
+test("research is skipped without a search key and leads are not researched twice in a week", async (t) => {
+  const d = db();
+  lead(d, { id: "l6", title: "Python Developer", company: "Missing Co" });
+  assert.deepEqual(await researchLeads(d, {}, { pause: 0 }), { skipped: true });
+  const searches = web(t, [], {});
+  await researchLeads(d, env, { pause: 0 });
+  await researchLeads(d, env, { pause: 0 });
+  assert.equal(searches.length, 1);
+});

@@ -1,0 +1,246 @@
+// The research agent. A job alert or search result usually carries only a title,
+// a company and a city. For each such lead the agent searches the web, reads the
+// structured JobPosting data on the pages it finds, and then:
+//   - rejects the lead when any matching description asks for experience,
+//   - publishes it as official when the posting sits on the employer's own site,
+//   - otherwise keeps it for staff with the evidence it found.
+// Rejecting never exposes a wrong job, so any matching copy may reject; only the
+// employer's own page may publish.
+import { plain, assess, validHTTPS, experienceConflict, leadExclusion } from "./policy.mjs";
+import { jobObjects, officialHTMLJob } from "./lead-intake.mjs";
+import { isCourseSite } from "./providers.mjs";
+import { recordSource } from "./collection.mjs";
+
+const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_PAGES = 4;
+const MAX_BYTES = 3_000_000;
+// Sites the agent cannot read or that hold no description of their own.
+const unreadable =
+  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|ambitionbox\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|youtube\.com)$/i;
+const workdayHost = /\.myworkdayjobs\.com$/i;
+const pathBoardHost =
+  /^(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|jobs\.smartrecruiters\.com|careers\.smartrecruiters\.com)$/i;
+const genericWords = new Set([
+  "india", "group", "inc", "ltd", "limited", "private", "pvt", "the", "and", "services", "service",
+  "technologies", "technology", "solutions", "global", "software", "systems", "labs", "company",
+  "corporation", "corp", "international", "consulting", "digital", "data", "for", "center", "centre",
+]);
+const seniorTitle = /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head)\b/i;
+
+const words = (value = "") =>
+  String(value).toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, " ").trim().split(" ").filter(Boolean);
+
+export function companyTokens(name = "") {
+  const all = words(name);
+  const tokens = all.filter((word) => word.length >= 3 && !genericWords.has(word));
+  const joined = all.filter((word) => !["india", "inc", "ltd", "limited", "pvt", "private", "the"].includes(word)).join("");
+  return [...new Set([...tokens, ...(joined.length >= 4 ? [joined] : [])])];
+}
+
+// True when the URL belongs to the employer: its own domain, or its account on a
+// hiring system (Workday subdomain, Greenhouse/Lever/Ashby/Workable board path).
+export function isEmployerPage(url, company) {
+  const tokens = companyTokens(company);
+  if (!tokens.length) return false;
+  const { hostname, pathname } = new URL(url);
+  const labels = hostname.toLowerCase().split(".");
+  if (workdayHost.test(hostname)) return tokens.includes(labels[0]);
+  if (pathBoardHost.test(hostname)) {
+    const board = pathname.split("/").filter(Boolean)[0]?.toLowerCase() || "";
+    return tokens.some((token) => board === token || board.startsWith(token));
+  }
+  const site = labels.length > 2 && ["co", "com", "org", "net", "ac", "gov"].includes(labels.at(-2))
+    ? labels.at(-3)
+    : labels.at(-2);
+  return tokens.some((token) => site === token || (token.length >= 4 && site.startsWith(token)));
+}
+
+function sameOrganisation(posting, company) {
+  const name = posting.hiringOrganization?.name || posting.hiringOrganization?.alternateName;
+  if (!name) return true;
+  const expected = companyTokens(company);
+  return companyTokens(name).some((token) => expected.includes(token));
+}
+
+export function titlesMatch(a, b) {
+  const x = new Set(words(a)), y = new Set(words(b));
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((word) => y.has(word)).length;
+  return shared / new Set([...x, ...y]).size >= 0.6;
+}
+
+// Follows up to four redirects, checking every hop is a public HTTPS address.
+async function readPage(url) {
+  let current = url;
+  for (let hop = 0; hop < 5; hop++) {
+    if (!validHTTPS(current)) throw new Error("Unsafe or invalid page address.");
+    const response = await fetch(current, {
+      redirect: "manual",
+      headers: { "User-Agent": "FirstRoleBot/1.0 (+https://firstrole.pioneersdma.in)", Accept: "text/html" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
+      current = new URL(response.headers.get("location"), current).href;
+      continue;
+    }
+    if (!response.ok) throw new Error(`Page returned HTTP ${response.status}.`);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let html = "", size = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > MAX_BYTES) {
+        await reader.cancel();
+        break;
+      }
+      html += decoder.decode(value, { stream: true });
+    }
+    return { url: current, html };
+  }
+  throw new Error("Too many redirects.");
+}
+
+async function search(query, key) {
+  const url = new URL("https://api.search.brave.com/res/v1/web/search");
+  url.search = new URLSearchParams({ q: query, count: "10", country: "IN" });
+  const response = await fetch(url, {
+    headers: { "X-Subscription-Token": key, Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error(`Search returned HTTP ${response.status}.`);
+  return (await response.json()).web?.results || [];
+}
+
+function postingText(posting) {
+  const experience = posting.experienceRequirements;
+  const months = experience?.monthsOfExperience;
+  return plain(String(posting.description || "") +
+    (typeof experience === "string" ? " Experience requirements: " + experience
+      : Number(months) > 0 ? " Required experience: " + months + " months." : ""));
+}
+
+function evidenceSentence(text) {
+  const sentence = text.split(/(?<=[.!?•])\s+/).find((part) => /\b(?:years?|yrs?|experience|fresher|graduate)\b/i.test(part));
+  return (sentence || text).slice(0, 280);
+}
+
+const knownCompany = (company) => company && company !== "Employer to confirm";
+
+export async function researchLead(lead, env) {
+  const city = String(lead.location || "").split(/[,|/]/)[0].replace(/\b(?:division|area|city|greater)\b/gi, "").trim();
+  const query = [`"${lead.title}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
+  const results = await search(query, env.BRAVE_SEARCH_API_KEY);
+  const pages = results
+    .map((result) => result.url)
+    .filter((url) => validHTTPS(url) && !isCourseSite(url) && !unreadable.test(new URL(url).hostname))
+    .slice(0, MAX_PAGES);
+  let copy = null;
+  for (const address of pages) {
+    let page;
+    try {
+      page = await readPage(address);
+    } catch {
+      continue;
+    }
+    const posting = jobObjects(page.html).find((item) =>
+      typeof item.title === "string" && titlesMatch(lead.title, item.title) &&
+      (!knownCompany(lead.company) || sameOrganisation(item, lead.company)));
+    if (!posting) continue;
+    const text = postingText(posting);
+    const host = new URL(page.url).hostname.replace(/^www\./, "");
+    const conflict = seniorTitle.test(posting.title)
+      ? "The full title is a senior role."
+      : experienceConflict(text);
+    if (conflict)
+      return { outcome: "rejected", query, evidenceUrl: page.url,
+        evidenceText: evidenceSentence(text), reason: `The agent read the full job description on ${host}. ${conflict}` };
+    const company = knownCompany(lead.company) ? lead.company : posting.hiringOrganization?.name;
+    if (company && isEmployerPage(page.url, company)) {
+      const again = jobObjects((await readPage(page.url)).html)
+        .find((item) => item.title === posting.title);
+      const job = await officialHTMLJob(
+        { company, careerUrl: new URL(page.url).origin + "/" },
+        page.url, posting, Boolean(again) && JSON.stringify(again) === JSON.stringify(posting),
+      );
+      return { outcome: "official", query, evidenceUrl: page.url, evidenceText: evidenceSentence(text),
+        job: { ...job, provider: "official-page", discoveryUrl: lead.discoveryUrl } };
+    }
+    copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host };
+  }
+  return copy
+    ? { outcome: "needs-staff", query, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
+      reason: `A copy of this job on ${copy.host} shows no experience requirement. Check the original before publishing.` }
+    : { outcome: "not-found", query, reason: "The agent could not find this job's full description. Check it by hand." };
+}
+
+// Recheck for a job the agent found on an employer page that is not a configured source.
+export async function recheckOfficialPage(old) {
+  const first = jobObjects((await readPage(old.officialUrl)).html).find((item) => item.title === old.title);
+  if (!first) throw new Error("This vacancy is no longer on the employer's page.");
+  const second = jobObjects((await readPage(old.officialUrl)).html).find((item) => item.title === old.title);
+  const job = await officialHTMLJob({ company: old.company, careerUrl: old.careerUrl }, old.officialUrl, second || first,
+    Boolean(second) && JSON.stringify(first) === JSON.stringify(second));
+  return { ...job, provider: "official-page", discoveryUrl: old.discoveryUrl };
+}
+
+async function replacePayload(db, id, previousPayload, job) {
+  const result = await db.prepare("UPDATE jobs SET status=?,checked_at=?,payload=? WHERE id=? AND payload=?")
+    .bind(job.status, job.checkedAt, JSON.stringify(job), id, previousPayload).run();
+  return Boolean(result.meta.changes);
+}
+
+export async function researchLeads(db, env, { limit = 25, pause = 1100 } = {}) {
+  if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
+  const now = Date.now();
+  const rows = (await db.prepare(`SELECT * FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
+    AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`).bind().all()).results;
+  const pending = rows
+    .map((row) => ({ row, lead: JSON.parse(row.payload) }))
+    .filter(({ lead }) => lead.reviewTier !== "staff-checked" && !leadExclusion(lead) &&
+      (!lead.research || now - lead.research.checkedAt > RETRY_MS))
+    .slice(0, limit);
+  const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0, errors: 0 };
+  for (const [index, { row, lead }] of pending.entries()) {
+    if (index) await new Promise((resolve) => setTimeout(resolve, pause));
+    let found;
+    try {
+      found = await researchLead(lead, env);
+    } catch (error) {
+      found = { outcome: "error", reason: "Research failed: " + error.message };
+      counts.errors++;
+    }
+    counts.researched++;
+    const research = {
+      checkedAt: Date.now(), outcome: found.outcome, query: found.query,
+      evidenceUrl: found.evidenceUrl, evidenceText: found.evidenceText, note: found.reason,
+    };
+    if (found.outcome === "official") {
+      let job = { ...found.job, research };
+      if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval) {
+        job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
+        job = { ...job, ...assess(job) };
+      }
+      const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
+      if (existing?.status !== "verified")
+        await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
+          .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
+      await recordSource(db, job.id, job.officialUrl, "official");
+      await recordSource(db, job.id, lead.discoveryUrl, lead.sourceKind || "indexed-web");
+      await db.prepare("DELETE FROM jobs WHERE id=? AND payload=?").bind(row.id, row.payload).run();
+      counts.official++;
+      if (job.status === "verified") counts.published++;
+      continue;
+    }
+    const updated = found.outcome === "rejected"
+      ? { ...lead, research, status: "rejected", reason: found.reason }
+      : { ...lead, research };
+    await replacePayload(db, row.id, row.payload, updated);
+    if (found.outcome === "rejected") counts.rejected++;
+    else if (found.outcome === "needs-staff") counts.needsStaff++;
+    else if (found.outcome === "not-found") counts.notFound++;
+  }
+  return counts;
+}

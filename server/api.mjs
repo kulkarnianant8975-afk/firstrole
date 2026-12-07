@@ -8,6 +8,7 @@ import {
   inspectATSRequisition,
   read,
 } from "./providers.mjs";
+import { recheckOfficialPage } from "./lead-research.mjs";
 import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
 const json = (body, status = 200) =>
   Response.json(body, {
@@ -184,7 +185,9 @@ async function executeTask(db, env, task) {
     const company = registry(env).find((source) =>
       source.provider === old.provider && (source.board === old.board || (source.provider === "official-html" && source.careerUrl === old.careerUrl)));
     try {
-      let fresh = company
+      let fresh = old.provider === "official-page"
+        ? await recheckOfficialPage(old)
+        : company
         ? await inspectOne(company, old.requisitionId)
         : old.provider && old.board && old.requisitionId && old.provider !== "official-html"
           ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
@@ -212,7 +215,7 @@ async function executeTask(db, env, task) {
     const existing = await db.prepare("SELECT * FROM jobs WHERE id=?").bind(job.id).first();
     // A catalog scan must not replace evidence already established by a detail recheck.
     if (!existing) await insertJob(db, job);
-    else if (existing.status !== "verified" &&
+    else if (existing.status !== "verified" && !decode(existing).research &&
         (!decode(existing).independentCheck || job.independentCheck))
       await replaceJob(db, job, existing);
   }
@@ -592,7 +595,7 @@ export async function handleAPI(request, env) {
         c = registry(env).find(
           (c) => c.provider === old.provider && (c.board === old.board || (c.provider === "official-html" && c.careerUrl === old.careerUrl)),
         );
-      if (!c)
+      if (!c && old.provider !== "official-page")
         throw err(
           "This search lead needs an approved employer-to-ATS mapping. Add the employer in Connections, then run the search again.",
           409,
@@ -602,7 +605,9 @@ export async function handleAPI(request, env) {
         throw err("Confirm that you reviewed the complete requirements.");
       let fresh;
       try {
-        fresh = await inspectOne(c, old.requisitionId);
+        fresh = old.provider === "official-page"
+          ? await recheckOfficialPage(old)
+          : await inspectOne(c, old.requisitionId);
       } catch (e) {
         await replaceJob(db, {
           ...old,

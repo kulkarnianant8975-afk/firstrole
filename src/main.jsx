@@ -1387,7 +1387,11 @@ function App() {
             const eligibleItems = data.review.filter((j) => j.eligibleForApproval);
             const heldItems = data.review.filter((j) => j.status !== "rejected" && !j.eligibleForApproval);
             const rejectedItems = data.review.filter((j) => j.status === "rejected");
-            const leadItems = data.review.filter((j) => j.leadReady);
+            // Leads where the agent found a description come first: they take seconds to check.
+            const researchOrder = { "needs-staff": 0, "not-found": 1 };
+            const leadItems = data.review.filter((j) => j.leadReady).sort((a, b) =>
+              (researchOrder[a.research?.outcome] ?? 2) - (researchOrder[b.research?.outcome] ?? 2) ||
+              b.checkedAt - a.checkedAt);
             const activeTab =
               reviewFilter === "eligible" && !eligibleItems.length && data.review.length
                 ? leadItems.length ? "leads" : "all"
@@ -1492,7 +1496,7 @@ function App() {
                               </span>
                             </td>
                             <td style={{ maxWidth: 320, fontSize: 12.5, color: "#4b5b55" }}>
-                              {j.reason}
+                              {j.research?.note || j.reason}
                             </td>
                             <td>
                               <button
@@ -2229,6 +2233,23 @@ function App() {
                 </div>
               ))}
             </div>
+            )}
+            {isStaff && selected.research && (
+              <div className="detail-section">
+                <h3>Agent research</h3>
+                <p className="description" style={{ marginTop: 0 }}>
+                  {selected.research.note}{" "}
+                  <span className="muted">({ago(selected.research.checkedAt)})</span>
+                </p>
+                {selected.research.evidenceText && (
+                  <blockquote className="research-quote">“{selected.research.evidenceText}”</blockquote>
+                )}
+                {safeLink(selected.research.evidenceUrl) && (
+                  <a className="source-link" href={safeLink(selected.research.evidenceUrl)} target="_blank" rel="noreferrer">
+                    <ExternalLink size={15} /> Page the agent read <ArrowUpRight size={15} />
+                  </a>
+                )}
+              </div>
             )}
             <div className="detail-section">
               <h3>Skills & requirements</h3>

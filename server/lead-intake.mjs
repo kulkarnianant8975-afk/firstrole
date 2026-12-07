@@ -72,7 +72,7 @@ const indiaCities = /^(?:pune|mumbai|new delhi|delhi|noida|gurugram|gurgaon|beng
 const countryName = (value) => typeof value === "string" ? value : value?.name;
 const isIndia = (value) => typeof value === "string" && /^(?:IN|India)$/i.test(value.trim());
 
-async function officialHTMLJob(company, url, job, verified, applicationConcern = null) {
+export async function officialHTMLJob(company, url, job, verified, applicationConcern = null) {
   const locations = [job.jobLocation].flat().map((place) => place?.address).filter(Boolean);
   const location = locations.map((address) => typeof address === "string" ? address :
     [address.addressLocality, address.addressRegion, countryName(address.addressCountry)].filter(Boolean).join(", "));

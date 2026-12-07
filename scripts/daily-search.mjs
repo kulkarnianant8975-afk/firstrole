@@ -6,6 +6,7 @@ import { syncSheetSources } from "../server/sheet-intake.mjs";
 import { fetchPublicFeedLeads, registry } from "../server/providers.mjs";
 import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
+import { researchLeads } from "../server/lead-research.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -67,6 +68,12 @@ do {
         console.error("Public feeds error:", error.message);
       }
     }
+
+    // Look up leads that carry only a title and company before the source scan.
+    const research = await researchLeads(env.DB, env, {
+      limit: Number(env.FIRSTROLE_RESEARCH_PER_RUN) || 25,
+    }).catch((error) => ({ error: error.message }));
+    if (!research.skipped) console.log(JSON.stringify({ research }));
 
     let finalResult = null;
     while (!stop.signal.aborted) {

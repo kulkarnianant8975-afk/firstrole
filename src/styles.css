@@ -1752,6 +1752,15 @@ h1 {
   line-height: 1.9;
   color: #8ba06f;
 }
+.research-quote {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--green);
+  background: var(--sage);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink);
+}
 .review-controls .lead-track {
   flex-direction: column;
   gap: 4px;

@@ -84,6 +84,23 @@ Each indexed-search request asks for up to 20 results. Portal searches rotate th
 
 Search-index leads require an approved employer mapping and a subsequent official-board search; the initial release does not automatically resolve every company from a web snippet. Where a result title clearly names an employer and location, those fields are extracted to make review actionable, but they remain unverified labels. Official jobs are deduplicated by provider, board and requisition ID.
 
+## Research agent
+
+Job alerts and search results usually carry only a title, a company and a city.
+Every hour the worker takes up to `FIRSTROLE_RESEARCH_PER_RUN` (default 25) such
+leads, searches the web for each (one Brave query), and reads the structured
+JobPosting data on the pages it finds. LinkedIn, Naukri and similar portals are
+never read.
+
+- Any matching description that asks for more than 0–1 years, or a senior title,
+  rejects the lead, with the page and sentence kept as evidence.
+- A matching posting on the employer's own domain or its own hiring-system
+  account (Workday subdomain, Greenhouse/Lever/Ashby/Workable board) becomes an
+  official job, read twice, and goes through the normal rules. With
+  `FIRSTROLE_AUTO_APPROVE_OFFICIAL=1` it publishes without staff.
+- Otherwise the lead stays in Leads to check with whatever the agent found.
+  Leads are looked up again after 7 days.
+
 ## Review and publication
 
 1. Run a live search. Each source task saves progress and reports success or error.
