@@ -156,3 +156,27 @@ test("site names in titles are ignored and the lead's own page is read first", a
   assert.equal(row(d, "l7").status, "rejected");
   assert.equal(row(d, "l7").research.evidenceUrl, "https://jobfound.org/python-developer-kipplo");
 });
+
+test("the agent rejects only on a plain year requirement; unclear wording goes to staff", async () => {
+  const { requiredYears } = await import("../server/lead-research.mjs");
+  assert.equal(requiredYears("Minimum 2 years of experience is required."), 2);
+  assert.equal(requiredYears("3+ years of experience as a Python Developer"), 3);
+  assert.equal(requiredYears("Experience: 04 to 15yrs Notice Period"), 4);
+  assert.equal(requiredYears("Experience : 2-4 years in Java"), 2);
+  assert.equal(requiredYears("It asks for 0 to 1 year of experience, and fresh graduates are encouraged"), 0);
+  assert.equal(requiredYears("Training period (6 months) Experience : Fresher Education : B.E"), 0);
+});
+
+test("a trainee description with a training period is kept for staff, not rejected", async (t) => {
+  const d = db();
+  lead(d, { id: "l8", title: "Software Developer Trainee", company: "Employer to confirm",
+    discoveryUrl: "https://www.myamcat.com/jobs/trainee", location: "Noida" });
+  web(t, [], {
+    "https://www.myamcat.com/jobs/trainee": posting({ title: "Software Developer - Trainee",
+      description: "Stipend during training (6 months) Experience : Fresher Education : B.E / B.Tech." }),
+  });
+  await researchLeads(d, env, { pause: 0 });
+  assert.equal(row(d, "l8").status, "review");
+  assert.equal(row(d, "l8").research.outcome, "needs-staff");
+  assert.match(row(d, "l8").research.note, /needs a person to read it/);
+});

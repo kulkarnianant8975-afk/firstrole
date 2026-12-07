@@ -7,6 +7,20 @@
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
 import { plain, assess, validHTTPS, experienceConflict, leadExclusion } from "./policy.mjs";
+
+// The policy's experience rules hold anything unclear for a person ("6 months
+// training", "internship experience mandatory"). The agent rejects on its own only
+// when a description plainly asks for a year or more.
+const years = String.raw`(\d+(?:\.\d+)?)\s*(?:\+|plus)?\s*(?:(?:-|–|—|to)\s*\d+(?:\.\d+)?\s*)?(?:years?|yrs?)\b`;
+const yearsBeforeExperience = new RegExp(years + String.raw`[^.]{0,40}\bexperience`, "gi");
+const experienceBeforeYears = new RegExp(String.raw`\bexperience\b[^.\d]{0,25}` + years, "gi");
+export function requiredYears(text = "") {
+  const t = text.replace(/\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi, " ");
+  const found = [...t.matchAll(yearsBeforeExperience), ...t.matchAll(experienceBeforeYears)]
+    .map((match) => Number(match[1]))
+    .filter((value) => value >= 1);
+  return found.length ? Math.max(...found) : 0;
+}
 import { jobObjects, officialHTMLJob } from "./lead-intake.mjs";
 import { isCourseSite } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
@@ -162,12 +176,16 @@ export async function researchLead(lead, env) {
     if (!posting) continue;
     const text = postingText(posting);
     const host = new URL(page.url).hostname.replace(/^www\./, "");
-    const conflict = seniorTitle.test(posting.title)
-      ? "The full title is a senior role."
-      : experienceConflict(text);
-    if (conflict)
-      return { outcome: "rejected", query, evidenceUrl: page.url,
-        evidenceText: evidenceSentence(text), reason: `The agent read the full job description on ${host}. ${conflict}` };
+    const asked = requiredYears(text);
+    if (seniorTitle.test(posting.title) || asked)
+      return { outcome: "rejected", query, evidenceUrl: page.url, evidenceText: evidenceSentence(text),
+        reason: `The agent read the full job description on ${host}: ` +
+          (asked ? `it asks for ${asked}+ years of experience.` : "the full title is a senior role.") };
+    const unclear = experienceConflict(text);
+    if (unclear) {
+      copy ??= { evidenceUrl: page.url, evidenceText: evidenceSentence(text), host, unclear };
+      continue;
+    }
     const company = knownCompany(lead.company) ? lead.company : posting.hiringOrganization?.name;
     if (company && isEmployerPage(page.url, company)) {
       const again = jobObjects((await readPage(page.url)).html)
@@ -183,7 +201,9 @@ export async function researchLead(lead, env) {
   }
   return copy
     ? { outcome: "needs-staff", query, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
-      reason: `A copy of this job on ${copy.host} shows no experience requirement. Check the original before publishing.` }
+      reason: copy.unclear
+        ? `The description on ${copy.host} needs a person to read it: ${copy.unclear}`
+        : `A copy of this job on ${copy.host} shows no experience requirement. Check the original before publishing.` }
     : { outcome: "not-found", query, reason: "The agent could not find this job's full description. Check it by hand." };
 }
 
