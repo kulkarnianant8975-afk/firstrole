@@ -220,8 +220,8 @@ export async function notifyClosedSaved(db, { now = Date.now() } = {}) {
 export async function notifyPaymentProblem(db, owner, now = Date.now()) {
   return notify(db, owner, {
     kind: "account",
-    title: "Your FirstRole payment did not go through",
-    body: "Open FirstRole and update your payment to keep access. We never ask for payment details by message or phone.",
+    title: "Your 1St-Role payment did not go through",
+    body: "Open 1St-Role and update your payment to keep access. We never ask for payment details by message or phone.",
     link: "#profile",
   }, now);
 }

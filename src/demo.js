@@ -107,7 +107,7 @@ export const demoJobs = fixtures.map(
     color,
     status: "verified",
     checkedAt: Date.now() - (i + 1) * 13 * 60000,
-    description: `This is a fictional example for exploring FirstRole. Full-time ${track} role based in ${location}. Freshers are welcome. No prior experience is required. Candidates should demonstrate the listed skills through coursework or projects. Degree and graduation-year requirements would be shown here from the actual official listing.`,
+    description: `This is a fictional example for exploring 1St-Role. Full-time ${track} role based in ${location}. Freshers are welcome. No prior experience is required. Candidates should demonstrate the listed skills through coursework or projects. Degree and graduation-year requirements would be shown here from the actual official listing.`,
     quote: "Freshers are welcome. No prior experience is required.",
     reason: "Demonstration of a verified fresher listing.",
     employment: "Full-time",

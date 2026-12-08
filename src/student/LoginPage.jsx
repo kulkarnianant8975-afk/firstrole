@@ -86,12 +86,12 @@ export default function LoginPage({ signInUrl }) {
       <main className="lp-main">
         <section className="lp-intro">
           <div className="lp-brand">
-            <span className="lp-mark">f</span>
-            firstrole
+            <span className="lp-mark">1</span>
+            1st-role
           </div>
           <h1>Fresher jobs that are really for freshers.</h1>
           <p className="lp-lead">
-            Job sites call a role “fresher” and then ask for four years of experience. FirstRole reads
+            Job sites call a role “fresher” and then ask for four years of experience. 1St-Role reads
             each job on the company’s own page first, and shows you only the ones you can actually apply to.
           </p>
           <a className="lp-google" href={signInUrl}>

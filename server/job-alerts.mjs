@@ -38,12 +38,12 @@ function emailBody(jobs, unsubscribeUrl, siteUrl) {
   const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#1f2a24">
     <p style="font-size:15px">${jobs.length} new fresher ${jobs.length === 1 ? "job matches" : "jobs match"} your profile today.</p>
     <table width="100%" cellspacing="0" cellpadding="0">${rows}</table>
-    <p style="margin-top:20px"><a href="${escape(siteUrl)}" style="background:#155e4d;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open FirstRole</a></p>
-    <p style="color:#8a958f;font-size:12px;margin-top:28px">You get this because you turned on daily alerts in FirstRole.
+    <p style="margin-top:20px"><a href="${escape(siteUrl)}" style="background:#155e4d;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none">Open 1St-Role</a></p>
+    <p style="color:#8a958f;font-size:12px;margin-top:28px">You get this because you turned on daily alerts in 1St-Role.
       <a href="${escape(unsubscribeUrl)}" style="color:#8a958f">Stop these emails</a>.</p></div>`;
   const text = `${jobs.length} new fresher jobs match your profile today.\n\n` +
     jobs.map((job) => `${job.title} — ${job.company}, ${job.location}`).join("\n") +
-    `\n\nOpen FirstRole: ${siteUrl}\nStop these emails: ${unsubscribeUrl}\n`;
+    `\n\nOpen 1St-Role: ${siteUrl}\nStop these emails: ${unsubscribeUrl}\n`;
   return { html, text };
 }
 
@@ -103,12 +103,12 @@ export async function handleUnsubscribe(request, env) {
   const url = new URL(request.url);
   const owner = url.searchParams.get("u") || "";
   const page = (message) => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>FirstRole alerts</title><body style="font-family:Arial,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;color:#1f2a24">
-    <h1 style="font-size:22px">FirstRole alerts</h1><p>${message}</p></body>`,
+    <title>1St-Role alerts</title><body style="font-family:Arial,sans-serif;max-width:480px;margin:15vh auto;padding:0 16px;color:#1f2a24">
+    <h1 style="font-size:22px">1St-Role alerts</h1><p>${message}</p></body>`,
     { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
   if (!env.FIRSTROLE_SESSION_SECRET || !owner || url.searchParams.get("t") !== await unsubscribeToken(env, owner))
-    return page("This link is not valid. You can turn alerts off in your FirstRole profile.");
+    return page("This link is not valid. You can turn alerts off in your 1St-Role profile.");
   await env.DB.prepare(`UPDATE preferences SET payload=json_set(payload,'$.alerts.daily',json('false')) WHERE owner=?`)
     .bind(owner).run();
-  return page("Daily job alerts are off. You can turn them on again in your FirstRole profile.");
+  return page("Daily job alerts are off. You can turn them on again in your 1St-Role profile.");
 }

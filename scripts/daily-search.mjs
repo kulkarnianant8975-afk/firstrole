@@ -39,7 +39,7 @@ async function notifyStaffIfEligible(runResult) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        text: `FirstRole: ${eligibleCount} verified fresher ${eligibleCount === 1 ? "role is" : "roles are"} ready for staff approval (run ${runResult.id}: ${runResult.status}).`,
+        text: `1St-Role: ${eligibleCount} verified fresher ${eligibleCount === 1 ? "role is" : "roles are"} ready for staff approval (run ${runResult.id}: ${runResult.status}).`,
         eligibleCount,
         runId: runResult.id,
         status: runResult.status,

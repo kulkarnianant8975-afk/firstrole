@@ -5,7 +5,7 @@ test("production Worker serves the HTML and every built asset with the right typ
   const { default: worker } = await import("../dist/server/index.js");
   const page = await worker.fetch(new Request("https://firstrole.test/"), {});
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /FirstRole/);
+  assert.match(await page.text(), /1St-Role/);
   assert.match(
     page.headers.get("Content-Security-Policy"),
     /script-src 'self'/,

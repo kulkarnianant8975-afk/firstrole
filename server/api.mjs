@@ -130,7 +130,7 @@ function connection(env, usage, companies = {}) {
     },
   ];
 }
-// What FirstRole checked this week, shown to every signed-in user. "Blocked" means
+// What 1St-Role checked this week, shown to every signed-in user. "Blocked" means
 // a job that reached us as a fresher lead but asked for experience or was senior.
 async function trustStats(db, now = Date.now()) {
   const since = now - 7 * 24 * 60 * 60 * 1000;
@@ -502,11 +502,11 @@ export async function handleAPI(request, env) {
       return json(result);
     }
     if (path === "/api/applications" || path === "/api/resume" || path.startsWith("/api/resume/")) {
-      if (!paid) throw err("An active FirstRole subscription is required.", 402);
+      if (!paid) throw err("An active 1St-Role subscription is required.", 402);
       return await handleStudent(request, env, { db, owner, path });
     }
     if (path === "/api/jobs" && request.method === "GET") {
-      if (!paid) throw err("An active FirstRole subscription is required.", 402);
+      if (!paid) throw err("An active 1St-Role subscription is required.", 402);
       const track = url.searchParams.get("track");
       if (track && !TRACKS.includes(track)) throw err("Choose a supported role.");
       const rawLimit = Number(url.searchParams.get("limit") || 25);
@@ -807,7 +807,7 @@ export async function handleAPI(request, env) {
       const { jobId, saved } = await request.json();
       if (typeof jobId !== "string" || typeof saved !== "boolean")
         throw err("A job and saved state are required.");
-      if (!paid) throw err("An active FirstRole subscription is required.", 402);
+      if (!paid) throw err("An active 1St-Role subscription is required.", 402);
       const job = await jobBy(db, jobId);
       if (saved && !staff && !visible(job)) throw err("Only currently verified jobs can be saved.", 409);
       const id = owner + ":" + jobId;

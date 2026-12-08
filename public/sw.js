@@ -1,5 +1,5 @@
-// FirstRole service worker. It only shows notifications: no caching, no
-// background sync. Clicking a notification opens FirstRole itself, never an
+// 1St-Role service worker. It only shows notifications: no caching, no
+// background sync. Clicking a notification opens 1St-Role itself, never an
 // outside link.
 self.addEventListener("push", (event) => {
   let data = {};
@@ -10,7 +10,7 @@ self.addEventListener("push", (event) => {
   }
   const url = typeof data.url === "string" && /^\/(#[a-z]+)?$/.test(data.url) ? data.url : "/";
   event.waitUntil(
-    self.registration.showNotification(String(data.title || "FirstRole").slice(0, 90), {
+    self.registration.showNotification(String(data.title || "1St-Role").slice(0, 90), {
       body: String(data.body || "").slice(0, 300),
       icon: "/icon-192.png",
       badge: "/badge-96.png",

@@ -37,14 +37,14 @@ export default function ConsentPage({ live, api, onAccepted, signOut }) {
     <div className="lp">
       <main className="lp-consent" aria-labelledby="consent-title">
         <div className="lp-brand">
-          <span className="lp-mark">f</span>
-          firstrole
+          <span className="lp-mark">1</span>
+          1st-role
         </div>
         <h1 id="consent-title">{again ? "We updated our policies." : `Welcome${first ? `, ${first}` : ""}. One step before you start.`}</h1>
         <p className="lp-lead">
           {again
-            ? "Please read what changed and accept to keep using FirstRole."
-            : "Here is what FirstRole keeps about you and what you can do with it. The full text is in the Terms and Privacy Policy."}
+            ? "Please read what changed and accept to keep using 1St-Role."
+            : "Here is what 1St-Role keeps about you and what you can do with it. The full text is in the Terms and Privacy Policy."}
         </p>
         <ul className="lp-points">
           <li>

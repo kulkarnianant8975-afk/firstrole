@@ -119,7 +119,7 @@ test("policy pages are public and the backup job removes old pre-deploy copies",
   for (const path of ["/privacy", "/terms", "/refunds", "/contact"]) {
     const page = await handleAuth(new Request("https://firstrole.test" + path), {});
     assert.equal(page.status, 200, path);
-    assert.match(await page.text(), /FirstRole/);
+    assert.match(await page.text(), /1St-Role/);
   }
   const dir = mkdtempSync(join(tmpdir(), "firstrole-backup-"));
   const dbPath = join(dir, "firstrole.sqlite");

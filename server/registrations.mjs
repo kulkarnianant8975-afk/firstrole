@@ -67,16 +67,16 @@ export async function sendRegistrationNotices(db, env, { now = Date.now() } = {}
     <td style="padding:10px 12px 10px 0;border-bottom:1px solid #e7ebe4"><a href="mailto:${escape(s.email)}" style="color:#155e4d">${escape(s.email)}</a></td>
     <td style="padding:10px 0;border-bottom:1px solid #e7ebe4;color:#6b7a73;white-space:nowrap">${escape(when(s.first_seen))}</td></tr>`).join("");
   const html = `<div style="font-family:Arial,sans-serif;max-width:620px;margin:auto;color:#1f2a24">
-    <p style="font-size:15px">${count} signed up on FirstRole.</p>
+    <p style="font-size:15px">${count} signed up on 1St-Role.</p>
     <table cellspacing="0" cellpadding="0" style="font-size:14px;width:100%"><tr style="text-align:left;color:#6b7a73;font-size:12px">
       <th style="padding-bottom:6px">Name</th><th style="padding-bottom:6px">Email</th><th style="padding-bottom:6px">Joined (IST)</th></tr>${rows}</table>
-    <p style="margin-top:20px"><a href="${escape(site)}" style="color:#155e4d">Open the Students list in FirstRole</a></p></div>`;
-  const text = `${count} signed up on FirstRole.\n\n` +
+    <p style="margin-top:20px"><a href="${escape(site)}" style="color:#155e4d">Open the Students list in 1St-Role</a></p></div>`;
+  const text = `${count} signed up on 1St-Role.\n\n` +
     fresh.map((s) => `${s.name} <${s.email}> — joined ${when(s.first_seen)}`).join("\n") + `\n\n${site}\n`;
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: env.FIRSTROLE_ALERT_FROM, to: adminEmails(env), subject: `FirstRole: ${count}`, html, text }),
+    body: JSON.stringify({ from: env.FIRSTROLE_ALERT_FROM, to: adminEmails(env), subject: `1St-Role: ${count}`, html, text }),
     signal: AbortSignal.timeout(15000),
   }).catch(() => null);
   if (!response?.ok) return { sent: 0, failed: fresh.length };

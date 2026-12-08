@@ -40,7 +40,7 @@ async function exportData(db, owner) {
     },
     profile: profile ? JSON.parse(profile.payload) : null,
     resume: resume ? { fileName: resume.file_name, size: resume.size, uploadedAt: new Date(resume.uploaded_at).toISOString(),
-      note: "Download the file itself from your FirstRole profile." } : null,
+      note: "Download the file itself from your 1St-Role profile." } : null,
     applications: (await rows("SELECT job_id, stage, updated_at, payload FROM applications WHERE owner=? ORDER BY updated_at DESC"))
       .map((row) => ({ jobId: row.job_id, stage: row.stage, updatedAt: new Date(row.updated_at).toISOString(), ...JSON.parse(row.payload) })),
     savedJobs: (await rows("SELECT job_id, created_at FROM saved WHERE owner=?"))
@@ -81,7 +81,7 @@ export async function handleAccount(request, env, { db, owner, path, cancelBilli
   }
   if (path === "/api/account/export" && request.method === "GET") {
     return json(await exportData(db, owner), {
-      headers: { "Content-Disposition": 'attachment; filename="firstrole-my-data.json"' },
+      headers: { "Content-Disposition": 'attachment; filename="1st-role-my-data.json"' },
     });
   }
   if (path === "/api/account/delete" && request.method === "POST") {

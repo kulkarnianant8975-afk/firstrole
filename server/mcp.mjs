@@ -2,7 +2,7 @@ import { advanceDaily, isStaff } from "./api.mjs";
 
 const dailyTool = {
   name: "advance_daily_search",
-  description: "Run the next configured FirstRole source or vacancy recheck for the current four-hour search window in India. Repeat until completed or partial. A busy result means another invocation holds the lease.",
+  description: "Run the next configured 1St-Role source or vacancy recheck for the current four-hour search window in India. Repeat until completed or partial. A busy result means another invocation holds the lease.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
@@ -26,7 +26,7 @@ export async function handleMCP(request, env) {
       if (params?.name !== dailyTool.name)
         return reply(id, { error: { code: -32602, message: "Unknown tool" } });
       try {
-        if (!isStaff(request, env)) throw new Error("FirstRole staff access required.");
+        if (!isStaff(request, env)) throw new Error("1St-Role staff access required.");
         const outcome = await advanceDaily(env);
         const result = outcome instanceof Response ? await outcome.json() : outcome;
         return reply(id, { result: {

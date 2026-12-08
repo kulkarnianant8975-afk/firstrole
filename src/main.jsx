@@ -164,7 +164,7 @@ function TrustStrip({ trust }) {
     <div className="trust-strip" role="note">
       <ShieldCheck size={17} />
       <span>
-        This week FirstRole checked <b>{trust.checkedThisWeek}</b> jobs and filtered out{" "}
+        This week 1St-Role checked <b>{trust.checkedThisWeek}</b> jobs and filtered out{" "}
         <b>{trust.blockedThisWeek}</b> that asked for experience
         {trust.companiesWatched ? (
           <>
@@ -199,7 +199,7 @@ function Paywall({ user, subscription, trust, onPaid, onSignOut }) {
         const checkout = new Razorpay({
           key: started.keyId,
           subscription_id: started.subscriptionId,
-          name: "FirstRole",
+          name: "1St-Role",
           description: `Verified fresher jobs · ₹${started.priceInr}/month`,
           prefill: { name: user?.name || "", email: user?.email || "" },
           theme: { color: "#155e4d" },
@@ -224,7 +224,7 @@ function Paywall({ user, subscription, trust, onPaid, onSignOut }) {
         <span className="brand-mark">
           <ArrowUpRight size={23} />
         </span>
-        <h1>FirstRole</h1>
+        <h1>1St-Role</h1>
         <p>
           {lapsed
             ? `Your subscription ended on ${shortDate(subscription.paidUntil)}. Subscribe again to see verified jobs.`
@@ -617,7 +617,7 @@ function App() {
       }),
     );
     a.href = u;
-    a.download = "firstrole-verified-jobs.csv";
+    a.download = "1st-role-verified-jobs.csv";
     a.click();
     URL.revokeObjectURL(u);
     tell("Shortlist exported.");
@@ -737,7 +737,7 @@ function App() {
           <span className="brand-mark">
             <ArrowUpRight size={23} />
           </span>
-          <h1>FirstRole</h1>
+          <h1>1St-Role</h1>
           {stateStatus === "signed-out" ? (
             <>
               <p>
@@ -756,7 +756,7 @@ function App() {
               </button>
             </>
           ) : (
-            <p role="status">Loading FirstRole…</p>
+            <p role="status">Loading 1St-Role…</p>
           )}
         </section>
       </main>
@@ -809,7 +809,7 @@ function App() {
           <span className="brand-mark">
             <ArrowUpRight size={23} />
           </span>
-          firstrole<span className="brand-dot">.</span>
+          1st-role<span className="brand-dot">.</span>
         </a>
         <div className="workspace">
           <div className="workspace-avatar">P</div>
@@ -879,7 +879,7 @@ function App() {
             </button>
           </div>
           <button className="help" onClick={() => setModal("help")}>
-            <HelpCircle size={18} /> How FirstRole works{" "}
+            <HelpCircle size={18} /> How 1St-Role works{" "}
             <ArrowUpRight size={15} />
           </button>
           <div className="profile">
@@ -984,7 +984,7 @@ function App() {
               <div className="eyebrow">
                 {page === "discover"
                   ? "A BETTER FIRST STEP"
-                  : "FIRSTROLE WORKSPACE"}
+                  : "1ST-ROLE WORKSPACE"}
               </div>
               <h1>{heading[0]}</h1>
               <p>{heading[1]}</p>
@@ -1304,7 +1304,7 @@ function App() {
                             ? "Try another track or clear your filters."
                             : isStaff
                               ? "Connect approved sources, run discovery and review the official evidence."
-                              : "Check back for new openings after employers publish them and FirstRole checks eligibility."
+                              : "Check back for new openings after employers publish them and 1St-Role checks eligibility."
                       }
                       action={
                         page === "saved"
@@ -1652,7 +1652,7 @@ function App() {
               const a = document.createElement("a");
               const u = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
               a.href = u;
-              a.download = "firstrole-students.csv";
+              a.download = "1st-role-students.csv";
               a.click();
               URL.revokeObjectURL(u);
             }
@@ -2360,7 +2360,7 @@ function App() {
             />
           )}
           <footer>
-            <span className="footer-brand">firstrole.</span>
+            <span className="footer-brand">1st-role.</span>
             <span>Built for first steps. Backed by evidence.</span>
             <button onClick={() => setModal("help")}>
               About this workspace <ArrowUpRight size={12} />
@@ -2690,7 +2690,7 @@ function App() {
                 <p className="muted" style={{ fontSize: 12.5 }}>
                   Before you contact anyone: read their profile first, send one short, polite
                   message that mentions this job, and do not ask for a referral in your first
-                  message. FirstRole never shares email addresses or phone numbers.
+                  message. 1St-Role never shares email addresses or phone numbers.
                 </p>
               </div>
             )}
@@ -2880,7 +2880,7 @@ function App() {
                 <p>
                   Happenstance helps research people at a company using an
                   authorized account. No emails or connection requests are sent
-                  by FirstRole.
+                  by 1St-Role.
                 </p>
                 <ol className="modal-list">
                   <li>Connect the intended account in Happenstance.</li>
@@ -2910,7 +2910,7 @@ function App() {
             ) : (
               <>
                 <p>
-                  FirstRole is your institute’s workspace for Java, Python, data
+                  1St-Role is your institute’s workspace for Java, Python, data
                   science and data analyst opportunities.
                 </p>
                 <ol className="modal-list">

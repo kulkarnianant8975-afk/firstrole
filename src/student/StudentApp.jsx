@@ -269,7 +269,7 @@ function PeoplePanel({ job, live, api, refresh, tell, People }) {
       )}
       <p className="sa-note">
         Read a person’s profile before writing. Send one short, polite message that mentions this job, and do not ask
-        for a referral in the first message. FirstRole never shares email addresses or phone numbers.
+        for a referral in the first message. 1St-Role never shares email addresses or phone numbers.
       </p>
     </section>
   );
@@ -782,12 +782,12 @@ function NotificationSettings({ api, tell }) {
             {!data.push.available
               ? "Coming soon. Until then, notes appear under the bell at the top."
               : support === "ios-install"
-                ? "On iPhone, first add FirstRole to your Home Screen (Share → Add to Home Screen), open it from there, then turn this on."
+                ? "On iPhone, first add 1St-Role to your Home Screen (Share → Add to Home Screen), open it from there, then turn this on."
                 : support === "unsupported"
                   ? "This browser cannot show notifications. Notes still appear under the bell."
                   : device
                     ? "On. Never between 9 pm and 8 am, at most three a day."
-                    : "Off. Turn on to get notes even when FirstRole is closed."}
+                    : "Off. Turn on to get notes even when 1St-Role is closed."}
           </small>
         </div>
         {data.push.available && support === "supported" && device !== null && (
@@ -798,7 +798,7 @@ function NotificationSettings({ api, tell }) {
       </div>
       <p className="sa-note">
         Notifications carry only a title and one line, never your name or email, and are deleted after 30 days.
-        FirstRole will never ask for a password, OTP or payment details in a notification.
+        1St-Role will never ask for a password, OTP or payment details in a notification.
       </p>
     </section>
   );
@@ -831,7 +831,7 @@ function PrivacyCard({ live, api, tell, signOut }) {
         <a className="sa-link" href="/terms" target="_blank" rel="noreferrer">Terms</a>
       </p>
       <div className="sa-privacy-actions">
-        <a className="sa-btn" href="/api/account/export" download="firstrole-my-data.json">
+        <a className="sa-btn" href="/api/account/export" download="1st-role-my-data.json">
           <Download size={15} strokeWidth={1.75} /> Download my data
         </a>
         {!open && (
@@ -906,7 +906,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
       <a className="sa-skip" href="#sa-main">Skip to content</a>
       <header className="sa-top">
         <div className="sa-top-inner">
-          <button className="sa-brand" onClick={() => go("jobs")}><span>f</span>firstrole</button>
+          <button className="sa-brand" onClick={() => go("jobs")}><span>1</span>1st-role</button>
           <nav className="sa-tabs" aria-label="Main">
             {PAGES.map(([id, label, Icon]) => (
               <button key={id} className={page === id ? "is-on" : ""} aria-current={page === id ? "page" : undefined} onClick={() => go(id)}>
@@ -967,7 +967,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
         )}
       </main>
       <footer className="sa-footer">
-        <span>FirstRole · Devansh Computer Education</span>
+        <span>1St-Role · Devansh Computer Education</span>
         <nav aria-label="Policies">
           <a href="/terms">Terms</a>
           <a href="/privacy">Privacy</a>
