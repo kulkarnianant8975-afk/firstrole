@@ -125,3 +125,35 @@ test("sitemap employers are added once, free, and keep their sitemap address", a
   assert.equal(row.source, "sitemap");
   assert.equal(JSON.parse(row.payload).sitemap, "https://jobs.citi.com/sitemap.xml");
 });
+
+test("each job page read from a sitemap employer is listed with what happened to it", async (t) => {
+  const d = db();
+  const day = (offset) => new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10);
+  const page = (title, description, datePosted) => `<script type="application/ld+json">${JSON.stringify({
+    "@type": "JobPosting", title, description, datePosted, hiringOrganization: { name: "Citi" },
+    jobLocation: { "@type": "Place", address: { addressLocality: "Pune", addressCountry: "IN" } } })}</script>`;
+  const site = {
+    "https://jobs.citi.example/sitemap.xml": `<urlset>
+      <url><loc>https://jobs.citi.example/job/pune/java-developer/287/300</loc></url>
+      <url><loc>https://jobs.citi.example/job/pune/python-developer/287/200</loc></url>
+      <url><loc>https://jobs.citi.example/job/pune/data-engineer/287/100</loc></url></urlset>`,
+    "https://jobs.citi.example/job/pune/java-developer/287/300": page("Java Developer", "Qualifications: 5&#43; years of relevant experience", day(0)),
+    "https://jobs.citi.example/job/pune/python-developer/287/200": page("Python Developer", "Build services.", day(10)),
+    "https://jobs.citi.example/job/pune/data-engineer/287/100": page("Data Engineer", "Build pipelines.", day(0)),
+  };
+  t.mock.method(globalThis, "fetch", async (input) => site[String(input)] !== undefined
+    ? new Response(site[String(input)], { headers: { "content-type": "text/html" } })
+    : new Response("not found", { status: 404 }));
+  await findCompanies(d, {}, { employers: [{ company: "Citi", website: "https://jobs.citi.example/",
+    sitemap: "https://jobs.citi.example/sitemap.xml" }] });
+  const counts = await checkCompanies(d, {});
+  assert.equal(counts.pagesRead, 3);
+  assert.equal(counts.old, 1);
+  const saved = JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload);
+  assert.deepEqual(saved.progress, { jobs: 3, unread: 0 });
+  assert.deepEqual(saved.log.map((entry) => [entry.title, entry.tone]), [
+    ["Java Developer", "bad"], ["Python Developer", "muted"], ["Data Engineer", "muted"]]);
+  assert.match(saved.log[0].result, /5\+ years/);
+  assert.match(saved.log[1].result, /more than 4 days ago/);
+  assert.equal(saved.log[2].result, "Not one of our four tracks");
+});

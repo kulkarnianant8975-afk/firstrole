@@ -17,6 +17,8 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const RECHECK = { ok: 7 * DAY, "no-jobs": 7 * DAY, "no-careers": 30 * DAY, blocked: 30 * DAY, error: 3 * DAY };
 const MAX_DETAIL_PAGES = 8;
+// Job pages remembered per company for the Agent activity page.
+const LOG_SIZE = 100;
 const CITIES = ["Pune", "Bengaluru", "Hyderabad", "Chennai", "Noida", "Mumbai", "Ahmedabad", "Indore",
   "Nagpur", "Coimbatore", "Kochi", "Gurugram", "Kolkata", "Jaipur", "Chandigarh", "Nashik", "Aurangabad"];
 const QUERIES = [
@@ -141,8 +143,8 @@ async function readCareers(company, env, spend) {
     const postings = read.found.filter(({ posting }) => roleFor(posting.title, plain(posting.description || "")));
     return {
       status: read.blocked ? "blocked" : postings.length ? "ok" : "no-jobs",
-      careersUrl: company.careers_url, postings, pagesRead: read.pagesRead,
-      keep: { sitemap: saved.sitemap, seen: read.seen },
+      careersUrl: company.careers_url, postings, pagesRead: read.pagesRead, pages: read.pages,
+      keep: { sitemap: saved.sitemap, seen: read.seen, progress: { jobs: read.candidates, unread: read.remaining } },
       // Come back next hour while unread job pages remain, otherwise tomorrow.
       nextCheckIn: read.blocked ? RECHECK.blocked : read.remaining > 0 ? HOUR : DAY,
       note: `${read.candidates} India IT jobs in the sitemap; ${read.remaining} not read yet.`,
@@ -208,12 +210,25 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
     counts.checked++;
     counts.pagesRead += result.pagesRead || 0;
     let jobs = 0;
+    // What happened to each job page read this time, for staff to see.
+    const log = (result.pages || []).map((entry) => ({ ...entry, at: now }));
+    const mark = (url, posting, result, tone) => {
+      const entry = log.find((item) => item.url === url && !item.result);
+      const fields = { title: posting.title, posted: String(posting.datePosted || posting.postedDate || "").slice(0, 10), result, tone };
+      if (entry) Object.assign(entry, fields);
+      else log.push({ url, at: now, ...fields });
+    };
+    const old = (posting) => `Posted ${String(posting.datePosted || posting.postedDate).slice(0, 10)}, more than ${newJobDays(env)} days ago`;
+    const outcome = (job) => job.status === "verified" ? ["Published for students", "good"]
+      : job.status === "rejected" ? [`Not shown: ${job.reason}`, "bad"] : [`Held for staff: ${job.reason}`, "warn"];
     // Board jobs carry their own requisition ids; the daily run rechecks the eligible ones.
     for (const job of result.boardJobs || []) {
       if (postedTooLongAgo(job, env, now) && !(await db.prepare("SELECT id FROM jobs WHERE id=?").bind(job.id).first())) {
         counts.old++;
+        mark(job.officialUrl, job, old(job), "muted");
         continue;
       }
+      mark(job.officialUrl, job, ...outcome(job));
       await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload
         WHERE jobs.status<>'verified'`)
@@ -226,11 +241,13 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
     for (const { posting, page } of result.postings) {
       if (postedTooLongAgo({ postedDate: posting.datePosted }, env, now)) {
         counts.old++;
+        mark(page.url, posting, old(posting), "muted");
         continue;
       }
       const verdict = judgePosting(posting, page.url, company.name);
       if (verdict.outcome === "rejected") {
         counts.blocked++;
+        mark(page.url, posting, "Rejected: " + verdict.reason.replace(/^.*?: /, ""), "bad");
         continue;
       }
       // A careers page reached from the company's own site is the employer's page.
@@ -245,7 +262,11 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
       const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
       jobs++;
       // A job already live keeps its record; the daily recheck looks after it.
-      if (existing?.status === "verified") continue;
+      if (existing?.status === "verified") {
+        mark(page.url, posting, "Already live for students", "good");
+        continue;
+      }
+      mark(page.url, posting, ...outcome(job));
       await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)
         .bind(job.id, job.status, job.checkedAt, JSON.stringify(job)).run();
@@ -255,9 +276,13 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
     }
     counts.jobs += jobs;
     if (result.status === "error") counts.errors++;
+    for (const entry of log)
+      if (!entry.result) Object.assign(entry, { result: "Not one of our four tracks", tone: "muted" });
+    const earlier = JSON.parse(company.payload || "{}").log || [];
     await db.prepare("UPDATE companies SET status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,payload=? WHERE id=?")
       .bind(result.status, result.careersUrl || null, Date.now(), now + (result.nextCheckIn ?? RECHECK[result.status]),
-        JSON.stringify({ ...result.keep, jobs, note: result.note || null }), company.id).run();
+        JSON.stringify({ ...result.keep, jobs, note: result.note || null, log: [...log, ...earlier].slice(0, LOG_SIZE) }),
+        company.id).run();
   }
   return counts;
 }

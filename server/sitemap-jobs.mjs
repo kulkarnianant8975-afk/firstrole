@@ -84,7 +84,9 @@ async function readSitemap(url, read) {
 }
 
 // Reads the sitemap and up to `limit` job pages not read before. `seen` maps each
-// page already read to when; pages gone from the sitemap are forgotten.
+// page already read to when; pages gone from the sitemap are forgotten. `pages`
+// lists every page read this time; `result` is filled in for pages with no India
+// posting, and left for the caller to decide otherwise.
 export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = fetchPage, pause = 1500, now = Date.now(),
   newerThanDays = 4 } = {}) {
   // A page unchanged since before the window cannot hold a newer opening.
@@ -95,7 +97,7 @@ export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = f
   const candidates = sitemapCandidates(urls, new URL(sitemap).origin);
   const kept = Object.fromEntries(candidates.filter((url) => seen[url]).map((url) => [url, seen[url]]));
   const fresh = candidates.filter((url) => !seen[url]);
-  const found = [];
+  const found = [], pages = [];
   let pagesRead = 0, blocked = false;
   for (const url of fresh.slice(0, limit)) {
     if (pagesRead && pause) await new Promise((resolve) => setTimeout(resolve, pause));
@@ -103,8 +105,12 @@ export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = f
       const page = await read(url);
       pagesRead++;
       kept[url] = now;
-      for (const posting of jobObjects(page.html))
-        if (typeof posting.title === "string" && inIndia(posting)) found.push({ posting, page });
+      const postings = jobObjects(page.html).filter((posting) => typeof posting.title === "string");
+      const india = postings.filter(inIndia);
+      for (const posting of india) found.push({ posting, page });
+      pages.push({ url, title: postings[0]?.title || "", posted: String(postings[0]?.datePosted || "").slice(0, 10),
+        ...(!postings.length ? { result: "No job details on the page", tone: "muted" }
+          : !india.length ? { result: "Not in India", tone: "muted" } : {}) });
     } catch (error) {
       if (error instanceof BlockedError) {
         blocked = true;
@@ -113,5 +119,5 @@ export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = f
       // A page that fails is tried again in a later run.
     }
   }
-  return { found, seen: kept, pagesRead, remaining: fresh.length - pagesRead, candidates: candidates.length, blocked };
+  return { found, pages, seen: kept, pagesRead, remaining: fresh.length - pagesRead, candidates: candidates.length, blocked };
 }

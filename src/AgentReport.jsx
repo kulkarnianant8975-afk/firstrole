@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, ArrowRight, CheckCircle2, Clock, Inbox, Loader2, RotateCw, Search, ShieldCheck, X } from "lucide-react";
+import { AlertCircle, ArrowRight, ArrowUpRight, CheckCircle2, Clock, Inbox, Loader2, RotateCw, Search, ShieldCheck, X } from "lucide-react";
 
 // Staff view of what the background agent did: whether it is running, how many
 // jobs it found and checked, how many reached students, and what holds it back.
@@ -78,6 +78,7 @@ function cycleLines(steps) {
 
 const TABS = [
   ["overview", "Overview"],
+  ["companies", "Company websites"],
   ["week", "Last 7 days"],
   ["log", "Hourly log"],
   ["details", "Technical details"],
@@ -264,6 +265,8 @@ export default function AgentReport({ api, onReview, details }) {
           </>
         )}
 
+        {tab === "companies" && <CompanyWebsites companies={report.companies} now={now} />}
+
         {tab === "week" && (
           <section className="ar-panel">
             <h3>Last 7 days, day by day</h3>
@@ -357,6 +360,113 @@ export default function AgentReport({ api, onReview, details }) {
         )}
       </div>
     </div>
+  );
+}
+
+const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short",
+  hour: "numeric", minute: "2-digit" });
+const SITE_STATUS = {
+  ok: ["Jobs found", "good"],
+  "no-jobs": ["Read: no fresher jobs for our tracks", "muted"],
+  "no-careers": ["No careers page found", "muted"],
+  blocked: ["The site does not allow automated reading", "bad"],
+  error: ["Could not open the site", "bad"],
+  new: ["Not read yet", "muted"],
+};
+
+// Every company website the agent reads for free, and what it found on each.
+function CompanyWebsites({ companies, now }) {
+  const big = companies.list.filter((c) => c.sitemap);
+  const others = companies.list.filter((c) => !c.sitemap);
+  return (
+    <>
+      <p className="ar-sub">
+        The agent reads these companies' own careers websites. This is free: no paid search is used.
+        Big employers are read every hour until all their India IT jobs are read; other companies about once a week.
+      </p>
+      {big.map((c) => (
+        <section className="ar-panel" key={c.website}>
+          <div className="ar-head">
+            <h3>{c.name}</h3>
+            <a className="ar-link" href={c.careersUrl || c.website} target="_blank" rel="noreferrer">
+              Open their careers site <ArrowUpRight size={13} />
+            </a>
+          </div>
+          <ul className="ar-facts">
+            <li><span>Last read</span><b>{c.checkedAt ? `${ago(c.checkedAt, now)} (${when(c.checkedAt)})` : "Not yet"}</b></li>
+            <li><span>Next read</span><b>{c.nextCheckAt && c.nextCheckAt > now ? when(c.nextCheckAt) : "In the next hourly run"}</b></li>
+            <li>
+              <span>Job pages read</span>
+              <b>{c.progress ? `${c.pagesRead} of ${c.progress.jobs}` : c.pagesRead}</b>
+            </li>
+            <li><span>Jobs found for students</span><b>{c.jobs}</b></li>
+          </ul>
+          {c.progress && (
+            <p className="ar-sub">
+              {c.progress.jobs} India IT jobs on their list. {c.progress.unread
+                ? `${c.progress.unread} still to read; the agent reads up to 30 an hour, newest first.`
+                : "All of them have been read; new ones are read as they appear."}
+            </p>
+          )}
+          {c.log.length ? (
+            <div className="ar-table-wrap">
+              <table className="ar-table ar-jobs">
+                <thead>
+                  <tr><th scope="col">Job the agent read</th><th scope="col">Posted</th><th scope="col">What happened</th><th scope="col" className="ar-readat">Read at</th></tr>
+                </thead>
+                <tbody>
+                  {c.log.map((entry, i) => (
+                    <tr key={entry.url + i}>
+                      <th scope="row"><a href={entry.url} target="_blank" rel="noreferrer">{entry.title || "Job page"}</a></th>
+                      <td>{entry.posted || "—"}</td>
+                      <td className={`ar-result tone-${entry.tone || "plain"}`}>{entry.result}</td>
+                      <td className="ar-readat">{when(entry.at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+          {c.pagesRead > c.log.length && (
+            <p className="ar-sub ar-after">
+              {c.pagesRead - c.log.length} job {c.pagesRead - c.log.length === 1 ? "page was" : "pages were"} read before
+              this list was added, so {c.pagesRead - c.log.length === 1 ? "it is" : "they are"} not shown. Every new read appears here.
+            </p>
+          )}
+        </section>
+      ))}
+      <section className="ar-panel">
+        <h3>Other company careers pages</h3>
+        <p className="ar-sub">
+          {companies.total} companies on the list. {others.length < companies.total - big.length
+            ? `The ${others.length} read most recently are shown.` : ""}
+        </p>
+        {others.length ? (
+          <div className="ar-table-wrap">
+            <table className="ar-table ar-jobs">
+              <thead>
+                <tr><th scope="col">Company</th><th scope="col">Last read</th><th scope="col">What happened</th><th scope="col">Jobs found</th></tr>
+              </thead>
+              <tbody>
+                {others.map((c) => {
+                  const [text, tone] = SITE_STATUS[c.status] || [c.status, "muted"];
+                  return (
+                    <tr key={c.website}>
+                      <th scope="row"><a href={c.careersUrl || c.website} target="_blank" rel="noreferrer">{c.name}</a></th>
+                      <td>{c.checkedAt ? when(c.checkedAt) : "Not yet"}</td>
+                      <td className={`ar-result tone-${tone}`}>{text}</td>
+                      <td>{c.jobs}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="ar-sub">No other companies yet.</p>
+        )}
+      </section>
+    </>
   );
 }
 

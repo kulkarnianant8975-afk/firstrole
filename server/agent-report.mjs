@@ -178,6 +178,27 @@ function problems({ health, budgets, queue, scan, latest, env }) {
   return list;
 }
 
+// Company websites the agent reads for free: employers with a job sitemap first,
+// then the most recently read careers pages.
+async function companyWebsites(db) {
+  const rows = (await db.prepare(`SELECT name, website, careers_url, status, checked_at, next_check_at, payload FROM companies
+    ORDER BY json_extract(payload,'$.sitemap') IS NULL, checked_at DESC LIMIT 150`).bind().all()).results;
+  const total = await db.prepare("SELECT COUNT(*) AS n FROM companies").first();
+  return {
+    total: total?.n || 0,
+    list: rows.map((row) => {
+      const saved = JSON.parse(row.payload || "{}");
+      return {
+        name: row.name, website: row.website, careersUrl: row.careers_url, status: row.status,
+        checkedAt: row.checked_at || null, nextCheckAt: row.next_check_at || null, jobs: saved.jobs || 0,
+        sitemap: Boolean(saved.sitemap), pagesRead: Object.keys(saved.seen || {}).length, progress: saved.progress || null,
+        note: saved.sitemap ? null : saved.note || null,
+        log: (saved.log || []).slice(0, saved.sitemap ? 100 : 10),
+      };
+    }),
+  };
+}
+
 export async function agentReport(db, env, now = Date.now()) {
   const lastRow = await db.prepare("SELECT MAX(created_at) AS at FROM agent_log").first();
   const lastRun = await db.prepare("SELECT MAX(updated_at) AS at FROM runs WHERE owner=?").bind(DAILY_OWNER).first();
@@ -231,6 +252,7 @@ export async function agentReport(db, env, now = Date.now()) {
     autoPublish: env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1",
     newJobDays: newJobDays(env),
     cycles: await cycles(db),
+    companies: await companyWebsites(db),
     problems: problems({ health, budgets, queue, scan, latest, env }),
   };
 }

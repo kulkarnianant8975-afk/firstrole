@@ -3643,6 +3643,60 @@ footer button {
   line-height: 1.45;
 }
 
+/* Company websites */
+.ar-facts {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.ar-facts li {
+  padding: 12px 14px;
+  border-radius: 9px;
+  background: #f6f8f4;
+}
+.ar-facts span {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ar-facts b {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.ar-head .ar-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-decoration: none;
+}
+.ar-table.ar-jobs th,
+.ar-table.ar-jobs td {
+  text-align: left;
+  white-space: normal;
+  vertical-align: top;
+}
+.ar-table.ar-jobs td:nth-child(2),
+.ar-table.ar-jobs td:last-child { white-space: nowrap; }
+.ar-table.ar-jobs th[scope="row"] a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 550;
+}
+.ar-table.ar-jobs th[scope="row"] a:hover { color: var(--green); text-decoration: underline; }
+.ar-result { color: var(--ink); }
+.ar-result.tone-muted { color: var(--muted); }
+.ar-result.tone-good { color: var(--green); font-weight: 600; }
+.ar-result.tone-warn { color: #9a6b12; }
+.ar-result.tone-bad { color: #9b3a2e; }
+.ar-after { margin: 12px 0 0; }
+
 /* Last 7 days */
 .ar-legend {
   display: grid;
@@ -3766,6 +3820,8 @@ footer button {
   .ar-steps li::after { display: none; }
   .ar-budgets,
   .ar-legend { grid-template-columns: 1fr; }
+  .ar-facts { grid-template-columns: repeat(2, 1fr); }
+  .ar-readat { display: none; }
   .ar-cycles > li { grid-template-columns: 1fr; gap: 6px; }
   .ar-waiting li { grid-template-columns: 40px 1fr; gap: 10px; }
   .ar-link { grid-column: 2; justify-self: start; padding: 0; }
