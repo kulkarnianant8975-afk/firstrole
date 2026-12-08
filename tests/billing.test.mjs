@@ -4,11 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { handleAPI } from "../server/api.mjs";
 import { handleRazorpayWebhook, hmacHex } from "../server/billing.mjs";
+import { acceptPolicies } from "./consent-helper.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
   for (const file of readdirSync("drizzle").filter((f) => f.endsWith(".sql")).sort())
     sql.exec(readFileSync("drizzle/" + file, "utf8"));
+  acceptPolicies(sql);
   return {
     sql,
     prepare(q) {

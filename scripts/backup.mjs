@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdir, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BACKUP_DAYS } from "../server/legal.mjs";
 
 // One copy of the live database per India day, kept next to it in backups/.
 // VACUUM INTO gives a consistent copy while the app keeps writing; the copy is
@@ -39,7 +40,17 @@ export async function backupDaily({
     .sort()
     .slice(0, -keep);
   for (const name of old) await rm(join(dir, name));
-  return { file, jobs, removed: old.length };
+  // Copies taken before each deploy sit next to the database. They hold student
+  // data too, so they go after BACKUP_DAYS like the Privacy Policy promises.
+  const home = dirname(dbPath);
+  let expired = 0;
+  for (const name of (await readdir(home)).filter((name) => /^pre-deploy-.*\.sqlite$/.test(name))) {
+    if ((await stat(join(home, name))).mtimeMs < now - BACKUP_DAYS * 86_400_000) {
+      await rm(join(home, name));
+      expired++;
+    }
+  }
+  return { file, jobs, removed: old.length + expired };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))

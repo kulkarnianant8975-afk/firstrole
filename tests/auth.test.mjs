@@ -10,11 +10,13 @@ import {
   withAuthenticatedHeaders,
 } from "../server/auth.mjs";
 import { handleAPI } from "../server/api.mjs";
+import { acceptPolicies } from "./consent-helper.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
   for (const file of readdirSync("drizzle").filter((f) => f.endsWith(".sql")).sort())
     sql.exec(readFileSync("drizzle/" + file, "utf8"));
+  acceptPolicies(sql);
   return {
     sql,
     prepare(q) {

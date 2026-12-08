@@ -81,7 +81,7 @@ createServer(async (req, res) => {
     if (!response && req.url === WEBHOOK_PATH && req.method === "POST") {
       response = await handleRazorpayWebhook(baseRequest, env);
     }
-    if (!response && (req.url.startsWith("/auth/") || req.url === "/privacy")) {
+    if (!response && (req.url.startsWith("/auth/") || ["/privacy", "/terms", "/refunds", "/contact"].includes(req.url.split("?")[0]))) {
       response = await handleAuth(baseRequest, env);
     }
     if (!response) {

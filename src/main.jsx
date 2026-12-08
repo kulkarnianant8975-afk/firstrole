@@ -47,6 +47,7 @@ import {
 import { tracks, blank, matchesJobSearch } from "./data";
 import StudentApp from "./student/StudentApp";
 import LoginPage from "./student/LoginPage";
+import ConsentPage from "./student/ConsentPage";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
@@ -770,6 +771,9 @@ function App() {
     } catch (e) {
       tell(e.message);
     }
+  }
+  if (live.consentRequired) {
+    return <ConsentPage live={live} api={api} onAccepted={refresh} signOut={signOut} />;
   }
   if (live.paywall) {
     return (
@@ -1610,9 +1614,9 @@ function App() {
             function exportStudents() {
               const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
               const content = [
-                ["Name", "Email", "Joined", "Last visit", "Role", "City", "Degree", "College", "Graduation year", "Jobs tracked", "Applied", "Resume"],
+                ["Name", "Email", "Joined", "Last visit", "Accepted terms", "Role", "City", "Degree", "College", "Graduation year", "Jobs tracked", "Applied", "Resume"],
                 ...all.map((s) => [s.name, s.email, new Date(s.joinedAt).toISOString(), new Date(s.lastSeenAt).toISOString(),
-                  s.track, s.city, s.degree, s.college, s.graduationYear, s.tracked, s.applied, s.resume ? "Yes" : "No"]),
+                  s.acceptedAt ? new Date(s.acceptedAt).toISOString() : "Not yet", s.track, s.city, s.degree, s.college, s.graduationYear, s.tracked, s.applied, s.resume ? "Yes" : "No"]),
               ].map((row) => row.map(cell).join(",")).join("\n");
               const a = document.createElement("a");
               const u = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
@@ -1671,7 +1675,7 @@ function App() {
                           <tr key={s.email}>
                             <td><b>{s.name}</b>{s.college && <div className="muted">{s.college}</div>}</td>
                             <td><a href={`mailto:${s.email}`}>{s.email}</a></td>
-                            <td>{date(s.joinedAt)}</td>
+                            <td>{date(s.joinedAt)}{!s.acceptedAt && <div><span className="badge amber">Terms not accepted</span></div>}</td>
                             <td>{date(s.lastSeenAt)}</td>
                             <td>{[s.track, s.city].filter(Boolean).join(" · ") || <span className="muted">Not set</span>}</td>
                             <td>

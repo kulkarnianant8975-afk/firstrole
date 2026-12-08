@@ -4,6 +4,8 @@
 // and sending address as job alerts; until then new students simply wait in
 // the list and go out in the first email after it is set up.
 
+import { POLICY_VERSION } from "./legal.mjs";
+
 const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const MAX_PER_EMAIL = 200;
 
@@ -18,16 +20,16 @@ export function registrationNoticesConfigured(env) {
 
 // Returns true the first time this student is seen.
 export async function recordStudent(db, { owner, email, name }, now = Date.now()) {
-  if (!owner || !email) return false;
+  if (!owner) return false;
   const known = await db.prepare("SELECT owner FROM students WHERE owner=?").bind(owner).first();
   await db.prepare(`INSERT INTO students (owner, email, name, first_seen, last_seen, visits) VALUES (?, ?, ?, ?, ?, 1)
     ON CONFLICT(owner) DO UPDATE SET email=excluded.email, name=excluded.name, last_seen=excluded.last_seen, visits=visits+1`)
-    .bind(owner, String(email).toLowerCase().slice(0, 200), String(name || email).slice(0, 80), now, now).run();
+    .bind(owner, String(email || "").toLowerCase().slice(0, 200), String(name || email || "Student").slice(0, 80), now, now).run();
   return !known;
 }
 
 export async function listStudents(db) {
-  const rows = (await db.prepare(`SELECT s.owner, s.email, s.name, s.first_seen, s.last_seen, s.visits, p.payload,
+  const rows = (await db.prepare(`SELECT s.owner, s.email, s.name, s.first_seen, s.last_seen, s.visits, s.accepted_version, s.accepted_at, p.payload,
       (SELECT COUNT(*) FROM applications a WHERE a.owner=s.owner) AS tracked,
       (SELECT COUNT(*) FROM applications a WHERE a.owner=s.owner AND a.stage<>'saved') AS applied,
       EXISTS(SELECT 1 FROM resumes r WHERE r.owner=s.owner) AS resume
@@ -40,6 +42,7 @@ export async function listStudents(db) {
       joinedAt: row.first_seen,
       lastSeenAt: row.last_seen,
       visits: row.visits,
+      acceptedAt: row.accepted_version === POLICY_VERSION ? row.accepted_at : null,
       track: prefs.track || "",
       city: prefs.location || "",
       degree: prefs.degree || "",

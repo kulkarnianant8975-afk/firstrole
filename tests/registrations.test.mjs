@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { handleAPI } from "../server/api.mjs";
 import { sendRegistrationNotices } from "../server/registrations.mjs";
+import { POLICY_VERSION } from "../server/legal.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
@@ -36,6 +37,8 @@ test("each student sign-in is recorded once and only staff can list them", async
   await handleAPI(req("/state", "google:2", "rahul@example.com", "Rahul Jadhav"), env(d));
   await handleAPI(req("/state", "google:9", "staff@institute.test", "Staff"), env(d));
 
+  assert.equal((await handleAPI(req("/students", "google:1", "priya@example.com"), env(d))).status, 428);
+  d.sql.prepare("UPDATE students SET accepted_version=? WHERE owner='google:1'").run(POLICY_VERSION);
   const denied = await handleAPI(req("/students", "google:1", "priya@example.com"), env(d));
   assert.equal(denied.status, 403);
   const listed = await (await handleAPI(req("/students", "google:9", "staff@institute.test"), env(d))).json();

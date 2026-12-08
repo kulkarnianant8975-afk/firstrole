@@ -17,9 +17,10 @@ import { browserConfigured } from "./page-reader.mjs";
 import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./student.mjs";
 import { alertsConfigured } from "./job-alerts.mjs";
 import { recordStudent, listStudents, registrationNoticesConfigured } from "./registrations.mjs";
+import { consentFor, handleAccount } from "./account.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
-import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
+import { billingConfigured, cancelRenewing, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
 const json = (body, status = 200) =>
   Response.json(body, {
     status,
@@ -431,6 +432,39 @@ export async function handleAPI(request, env) {
         throw err("Request is too large.", 413);
     }
     const db = env.DB;
+    // Students accept the current Terms and Privacy Policy before anything else.
+    // Until they do, only consent, data download and account deletion work.
+    let consent = null;
+    if (!staff) {
+      if (path === "/api/state" && request.method === "GET")
+        await recordStudent(db, {
+          owner,
+          email: request.headers.get("oai-authenticated-user-email"),
+          name: request.headers.get("oai-authenticated-user-name"),
+        });
+      if (path === "/api/consent" || path.startsWith("/api/account/"))
+        return await handleAccount(request, env, { db, owner, path, cancelBilling: () => cancelRenewing(db, env, owner) });
+      consent = await consentFor(db, owner);
+      if (!consent.accepted) {
+        if (path !== "/api/state" || request.method !== "GET")
+          throw err("Please accept the Terms of Use and Privacy Policy first.", 428);
+        return json({
+          consentRequired: true,
+          consent,
+          trust: await trustStats(db),
+          jobs: [], review: [], runs: [], saved: [], contacts: [], referrals: [], connections: [],
+          preferences: defaultPreferences,
+          pipeline: { lastCheckedAt: null, status: "not-started" },
+          user: {
+            name: request.headers.get("oai-authenticated-user-name") || "Student",
+            ...(request.headers.get("oai-authenticated-user-email")
+              ? { email: request.headers.get("oai-authenticated-user-email") }
+              : {}),
+            role: "student",
+          },
+        });
+      }
+    }
     if (path === "/api/billing" || path.startsWith("/api/billing/"))
       return await handleBilling(request, env, { owner, path });
     // Students see jobs, saved jobs and contacts only with a paid subscription.
@@ -443,12 +477,6 @@ export async function handleAPI(request, env) {
     const trial = env.FIRSTROLE_FREE_TRIAL === "1";
     if (subscription) subscription.trial = trial;
     const paid = staff || subscription.active || trial;
-    if (path === "/api/state" && request.method === "GET" && !staff)
-      await recordStudent(db, {
-        owner,
-        email: request.headers.get("oai-authenticated-user-email"),
-        name: request.headers.get("oai-authenticated-user-name"),
-      });
     if (path === "/api/students" && request.method === "GET") {
       if (!staff) throw err("Staff access is required for this action.", 403);
       return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env) });
@@ -498,6 +526,7 @@ export async function handleAPI(request, env) {
       return json({
         paywall: true,
         subscription,
+        consent,
         trust: await trustStats(db),
         jobs: [], review: [], runs: [], saved: [], contacts: [], referrals: [], connections: [],
         user: {
@@ -601,6 +630,7 @@ export async function handleAPI(request, env) {
           status: runs.reduce((latest, run) => !latest || run.updated_at > latest.updated_at ? run : latest, null)?.status || "not-started" },
         canSearch: staff && (!!env.BRAVE_SEARCH_API_KEY || registry(env).length > 0),
         ...(subscription ? { subscription } : {}),
+        ...(consent ? { consent } : {}),
       });
     }
     if ((path === "/api/preferences" || path === "/api/profile") && request.method === "GET") {

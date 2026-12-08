@@ -270,11 +270,11 @@
 .sa-filters label, .sa-fields label, .sa-notes {
   display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--s-ink-2);
 }
-.sa select, .sa-fields input, .sa-project input, .sa-notes textarea {
+.sa select, .sa-fields input, .sa-project input, .sa-notes textarea, .sa-danger input {
   font: inherit; font-weight: 400; font-size: 14.5px; color: var(--s-ink); background: var(--s-bg);
   border: 1px solid var(--s-line); border-radius: 10px; padding: 9px 12px; min-width: 160px;
 }
-.sa select:focus, .sa-fields input:focus, .sa-project input:focus, .sa-notes textarea:focus {
+.sa select:focus, .sa-fields input:focus, .sa-project input:focus, .sa-notes textarea:focus, .sa-danger input:focus {
   outline: 0; border-color: var(--s-accent); box-shadow: 0 0 0 3px rgba(31, 107, 85, 0.1);
 }
 .sa-switch { display: flex !important; align-items: center; gap: 10px; font-size: 14px !important; cursor: pointer; }
@@ -474,3 +474,50 @@
 @media (prefers-reduced-motion: reduce) {
   .sa *, .lp * { animation: none !important; transition: none !important; }
 }
+
+/* Consent */
+.lp-consent {
+  width: min(640px, 100%); background: var(--s-surface); border-radius: 22px; padding: clamp(24px, 5vw, 44px);
+  box-shadow: 0 1px 2px rgba(31, 74, 58, 0.06), 0 30px 60px -30px rgba(31, 74, 58, 0.35);
+}
+.lp-consent h1 { font-size: clamp(26px, 4vw, 34px); line-height: 1.15; margin: 28px 0 12px; max-width: none; font-weight: 750; }
+.lp-consent .lp-lead { font-size: 16px; margin-bottom: 22px; }
+.lp-points { list-style: none; padding: 0; margin: 0 0 18px; display: grid; gap: 10px; }
+.lp-points li { display: flex; gap: 14px; padding: 14px 16px; border-radius: 14px; background: var(--s-bg); }
+.lp-points svg { color: var(--s-accent); flex: none; margin-top: 2px; }
+.lp-points b { display: block; font-size: 15px; margin-bottom: 2px; }
+.lp-points span { font-size: 14px; line-height: 1.55; color: var(--s-ink-2); }
+.lp-read { font-size: 14.5px; color: var(--s-ink-2); margin: 0 0 18px; }
+.lp-read a { color: var(--s-accent-ink); font-weight: 600; text-decoration: none; }
+.lp-read a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.lp-check { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; font-size: 15px; line-height: 1.45; cursor: pointer; }
+.lp-check input { width: 19px; height: 19px; margin: 1px 0 0; accent-color: var(--s-accent); flex: none; cursor: pointer; }
+.lp-actions { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 20px 0 12px; }
+.lp-accept {
+  display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 12px; padding: 14px 22px;
+  background: var(--s-accent); color: #fff !important; font-weight: 650; transition: background 0.2s, transform 0.2s var(--s-ease);
+}
+.lp-accept:hover:not(:disabled) { background: var(--s-accent-ink); }
+.lp-accept:active:not(:disabled) { transform: scale(0.98); }
+.lp-accept:disabled { opacity: 0.45; cursor: not-allowed; }
+.lp-decline { border: 0; background: none; padding: 8px 4px; color: var(--s-muted) !important; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.lp-error { color: var(--s-warn); font-size: 14px; margin: 8px 0 0; }
+
+/* Privacy card and footer */
+.sa-privacy { max-width: 760px; margin-top: 16px; }
+.sa-privacy h2 { display: flex; align-items: center; gap: 8px; font-size: 16px; margin: 0 0 4px; }
+.sa-privacy-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.sa-btn-danger { background: var(--s-warn); border-color: var(--s-warn); color: #fff; }
+.sa-btn-danger:hover:not(:disabled) { background: #834424; border-color: #834424; }
+.sa-btn-danger-quiet { color: var(--s-warn); }
+.sa-danger { margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--s-warn-soft); }
+.sa-danger p { font-size: 14px; line-height: 1.6; color: var(--s-ink-2); margin: 6px 0 12px; }
+.sa-danger label { display: grid; gap: 6px; font-size: 14px; max-width: 280px; }
+.sa-footer {
+  max-width: 1200px; margin: 0 auto; padding: 24px 24px 40px; display: flex; justify-content: space-between; gap: 12px;
+  flex-wrap: wrap; font-size: 13px; color: var(--s-muted); border-top: 1px solid var(--s-line);
+}
+.sa-footer nav { display: flex; gap: 16px; }
+.sa-footer a { color: var(--s-muted); text-decoration: none; }
+.sa-footer a:hover { color: var(--s-ink); text-decoration: underline; }
+@media (max-width: 720px) { .sa-footer { padding-bottom: 96px; } }

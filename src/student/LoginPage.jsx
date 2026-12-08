@@ -119,8 +119,9 @@ export default function LoginPage({ signInUrl }) {
             </div>
           </dl>
           <p className="lp-small">
-            Java, Python, Data Science and Data Analyst roles in India. We never post or apply on your behalf.{" "}
-            <a href="/privacy">Privacy</a>
+            Java, Python, Data Science and Data Analyst roles in India. We never post or apply on your behalf.
+            You will be asked to accept our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a> after
+            signing in. <a href="/refunds">Refunds</a> · <a href="/contact">Contact</a>
           </p>
         </section>
         <aside className="lp-side">

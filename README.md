@@ -65,6 +65,15 @@ Staff see the list under Students, with a CSV download. With the same Resend
 settings the worker emails `FIRSTROLE_ADMIN_EMAILS` (or `FIRSTROLE_STAFF_EMAILS`)
 once an hour with the students who joined since the last email.
 
+Students must accept the current Terms of Use and Privacy Policy (and confirm they
+are 18 or older) before anything else works; the API answers 428 until they do.
+Raising `POLICY_VERSION` in server/legal.mjs asks everyone again. From Profile a
+student can download all their data as JSON or delete their account, which removes
+every row they own at once and cancels a renewing subscription first. The backup
+job deletes pre-deploy database copies after 30 days, so deleted data leaves
+backups within the time the Privacy Policy states. Policy pages: /privacy, /terms,
+/refunds, /contact; operator details come from the `FIRSTROLE_OPERATOR_*` settings.
+
 ## Student subscription (Razorpay)
 
 Students need an active ₹99/month subscription to see jobs, saved jobs and company

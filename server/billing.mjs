@@ -117,6 +117,22 @@ async function applySubscription(db, entity, { owner, firstPayment = false } = {
   return true;
 }
 
+// Stops every renewing subscription of this owner at Razorpay. Returns how many.
+export async function cancelRenewing(db, env, owner) {
+  const rows = (await db
+    .prepare(`SELECT id FROM subscriptions WHERE owner=? AND status IN (${RENEWING.map(() => "?").join(",")})`)
+    .bind(owner, ...RENEWING)
+    .all()).results;
+  if (rows.length && !billingConfigured(env)) throw err("Payments are not reachable right now. Try again later.", 503);
+  for (const { id } of rows) {
+    // Immediate cancellation stops future charges; UPI mandates do not support
+    // end-of-cycle cancellation. Paid time is kept by applySubscription.
+    const entity = await razorpay(env, `/subscriptions/${id}/cancel`, { cancel_at_cycle_end: 0 });
+    await applySubscription(db, { ...entity, id }, { owner });
+  }
+  return rows.length;
+}
+
 export async function handleBilling(request, env, { owner, path }) {
   const db = env.DB;
   if (path === "/api/billing" && request.method === "GET")
@@ -185,17 +201,7 @@ export async function handleBilling(request, env, { owner, path }) {
   if (path === "/api/billing/cancel" && request.method === "POST") {
     if (!billingConfigured(env))
       throw err("Subscriptions are not open yet.", 503);
-    const rows = (await db
-      .prepare(`SELECT id FROM subscriptions WHERE owner=? AND status IN (${RENEWING.map(() => "?").join(",")})`)
-      .bind(owner, ...RENEWING)
-      .all()).results;
-    if (!rows.length) throw err("There is no renewing subscription to cancel.", 409);
-    for (const { id } of rows) {
-      // Immediate cancellation stops future charges; UPI mandates do not support
-      // end-of-cycle cancellation. Paid time is kept by applySubscription.
-      const entity = await razorpay(env, `/subscriptions/${id}/cancel`, { cancel_at_cycle_end: 0 });
-      await applySubscription(db, { ...entity, id }, { owner });
-    }
+    if (!(await cancelRenewing(db, env, owner))) throw err("There is no renewing subscription to cancel.", 409);
     return json(await subscriptionFor(db, owner));
   }
 

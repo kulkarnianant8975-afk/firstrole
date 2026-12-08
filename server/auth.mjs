@@ -1,3 +1,4 @@
+import { legalPage } from "./legal.mjs";
 const SESSION_COOKIE = "firstrole_session";
 const OAUTH_COOKIE = "firstrole_oauth";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -150,11 +151,9 @@ export async function handleAuth(request, env = {}) {
   const origin = publicOrigin(request, env);
   const secure = origin.startsWith("https://");
 
-  if (url.pathname === "/privacy" && request.method === "GET") {
-    return new Response(
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>FirstRole Privacy Policy</title></head><body style="font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 16px;line-height:1.6"><h1>FirstRole Privacy Policy</h1><p>FirstRole uses Google Sign-In solely to authenticate students and placement staff and isolate saved jobs and role preferences per account.</p><p>Placement staff at the institute can see the name and email of each student who signs in, so they can help with placements.</p><p>We only request your verified Google email address, display name, and account identifier. No data is sold or shared with third parties.</p><p>Contact: <a href="mailto:kulkarnianant8975@gmail.com">kulkarnianant8975@gmail.com</a></p></body></html>`,
-      { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } },
-    );
+  if (request.method === "GET") {
+    const legal = legalPage(url.pathname, env);
+    if (legal) return legal;
   }
 
   if (url.pathname === "/auth/google" && request.method === "GET") {

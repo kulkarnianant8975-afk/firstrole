@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, MapPin, Bookmark, BookmarkCheck, ArrowUpRight, X, ShieldCheck, Quote, Briefcase,
   KanbanSquare, UserRound, Sparkles, SlidersHorizontal, Users, FileText, Upload, Trash2,
-  Download, Plus, LogOut, ChevronDown, Clock, Check, Loader2,
+  Download, Plus, LogOut, ChevronDown, Clock, Check, Loader2, LockKeyhole,
 } from "lucide-react";
 import { matchesJobSearch } from "../data";
 import {
@@ -622,6 +622,66 @@ function ProfilePage({ live, api, refresh, tell }) {
   );
 }
 
+function PrivacyCard({ live, api, tell, signOut }) {
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const accepted = live.consent?.acceptedAt;
+
+  async function remove() {
+    setBusy(true);
+    try {
+      await api("/account/delete", { confirm: typed.trim() });
+      await signOut();
+    } catch (error) {
+      tell(error.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="sa-card sa-privacy" aria-labelledby="privacy-title">
+      <h2 id="privacy-title"><LockKeyhole {...ICON} /> Your data and privacy</h2>
+      <p className="sa-note">
+        {accepted ? `You accepted the Terms and Privacy Policy on ${new Date(accepted).toLocaleDateString("en-IN", { dateStyle: "medium" })}. ` : ""}
+        Placement staff see your name, email and profile so they can help you. Nothing is sold or used for ads.{" "}
+        <a className="sa-link" href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> ·{" "}
+        <a className="sa-link" href="/terms" target="_blank" rel="noreferrer">Terms</a>
+      </p>
+      <div className="sa-privacy-actions">
+        <a className="sa-btn" href="/api/account/export" download="firstrole-my-data.json">
+          <Download size={15} strokeWidth={1.75} /> Download my data
+        </a>
+        {!open && (
+          <button type="button" className="sa-btn sa-btn-danger-quiet" onClick={() => setOpen(true)}>
+            <Trash2 size={15} strokeWidth={1.75} /> Delete my account
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="sa-danger" role="group" aria-labelledby="delete-title">
+          <b id="delete-title">Delete your account permanently?</b>
+          <p>
+            This removes your profile, resume, tracker, notes, saved jobs and sign-in record right away, and stops any subscription.
+            Backups are cleared within 30 days. This cannot be undone. You can sign in again later as a new student.
+          </p>
+          <label>
+            <span>Type <b>DELETE</b> to confirm</span>
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" autoCapitalize="characters" />
+          </label>
+          <div className="sa-privacy-actions">
+            <button type="button" className="sa-btn sa-btn-danger" disabled={typed.trim() !== "DELETE" || busy} onClick={remove}>
+              {busy && <Loader2 size={15} className="sa-spin" />} Delete everything
+            </button>
+            <button type="button" className="sa-btn sa-btn-quiet" disabled={busy} onClick={() => { setOpen(false); setTyped(""); }}>
+              Keep my account
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function StudentApp({ live, api, refresh, signOut, People }) {
   const [page, go] = useHashPage();
   const [selectedId, setSelectedId] = useState(null);
@@ -709,8 +769,22 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
             save={(job) => setStage(job, "saved")} goProfile={() => go("profile")} />
         )}
         {page === "tracker" && <TrackerPage live={live} setStage={setStage} open={(job) => setSelectedId(job.id)} goJobs={() => go("jobs")} />}
-        {page === "profile" && <ProfilePage live={live} api={api} refresh={refresh} tell={tell} />}
+        {page === "profile" && (
+          <>
+            <ProfilePage live={live} api={api} refresh={refresh} tell={tell} />
+            <PrivacyCard live={live} api={api} tell={tell} signOut={signOut} />
+          </>
+        )}
       </main>
+      <footer className="sa-footer">
+        <span>FirstRole · Devansh Computer Education</span>
+        <nav aria-label="Policies">
+          <a href="/terms">Terms</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/refunds">Refunds</a>
+          <a href="/contact">Contact</a>
+        </nav>
+      </footer>
 
       {selected && (
         <JobPanel key={selected.id} job={selected} application={applications.find((a) => a.jobId === selected.id)}

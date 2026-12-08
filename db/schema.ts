@@ -149,6 +149,8 @@ export const students = sqliteTable(
     lastSeen: integer("last_seen").notNull(),
     visits: integer("visits").notNull().default(1),
     notifiedAt: integer("notified_at"),
+    acceptedVersion: text("accepted_version"),
+    acceptedAt: integer("accepted_at"),
   },
   (table) => [index("students_first_seen").on(table.firstSeen)],
 );
