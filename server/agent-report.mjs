@@ -128,27 +128,43 @@ async function cycles(db, limit = 24) {
   return [...byCycle.values()].sort((a, b) => b.startedAt - a.startedAt);
 }
 
+// Each problem: how serious it is, a short title, what it means, and what to do.
+// "review" marks the ones staff fix in Verification review.
 function problems({ health, budgets, queue, scan, latest, env }) {
   const list = [];
+  const longDate = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
   if (health.state !== "working")
-    list.push({ level: "error", text: health.lastAt
-      ? `The agent has not reported since ${new Date(health.lastAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })}. The background worker may have stopped.`
-      : "The agent has not reported any work yet. Its first hourly cycle will appear here." });
+    list.push({ level: "error", title: "The agent is not reporting",
+      text: health.lastAt ? `Its last report was on ${longDate(health.lastAt)}. The background worker may have stopped.`
+        : "It has not reported any work yet. Its first hourly run will appear here.",
+      fix: "Ask the developer to check the server." });
   if (!env.BRAVE_SEARCH_API_KEY)
-    list.push({ level: "error", text: "No web search key is set, so the agent cannot check leads from LinkedIn, Naukri or job alerts." });
+    list.push({ level: "error", title: "Web search is not set up",
+      text: "Without a web search key the agent cannot check leads from LinkedIn, Naukri or job alert emails.",
+      fix: "Add a Brave Search key on the server." });
+  for (const [step, label] of [["imap", "Reading job alert emails"], ["sheet", "Reading the Google Sheet"],
+    ["research", "Checking leads"], ["companies", "Reading careers pages"]])
+    if (latest[step]?.result?.error)
+      list.push({ level: "error", title: `${label} failed`, text: `Error: ${latest[step].result.error}`,
+        fix: "Ask the developer to look at it." });
   const research = budgets.research;
   if (research?.reachedAt && queue.groups > 0) {
     const days = Math.ceil(queue.groups / Math.max(research.limit, 1));
-    list.push({ level: "warn", text: `Daily check limit reached at ${when(research.reachedAt)} (${research.limit} of ${research.limit} web searches). ` +
-      `${queue.leads} leads are waiting; at ${research.limit} a day that takes about ${days} ${days === 1 ? "day" : "days"}, and leads older than 14 days are dropped. ` +
-      "A paid search plan and a higher FIRSTROLE_RESEARCH_SEARCHES_PER_DAY would clear it faster." });
+    list.push({ level: "warn", title: "Daily check limit reached",
+      text: `The agent can check ${research.limit} leads a day. Today's ${research.limit} were used up at ${when(research.reachedAt)}. ` +
+        `${queue.leads} leads are waiting, which is about ${days} ${days === 1 ? "day" : "days"} of work. Leads older than 14 days are dropped.`,
+      fix: "Buy a paid Brave Search plan, then raise FIRSTROLE_RESEARCH_SEARCHES_PER_DAY." });
   }
+  if (queue.needsStaff > 0)
+    list.push({ level: "warn", review: true, title: `${queue.needsStaff} ${queue.needsStaff === 1 ? "lead needs" : "leads need"} a person`,
+      text: "The agent found these jobs but could not be sure they are for freshers.",
+      fix: "Open Verification review, then \"Leads to check\", and approve or reject each one." });
   if (budgets.ai?.reachedAt)
-    list.push({ level: "info", text: `The AI page-reading limit (${budgets.ai.limit} a day) ran out at ${when(budgets.ai.reachedAt)}. Pages without job data wait for tomorrow.` });
+    list.push({ level: "info", title: "AI page reading limit reached",
+      text: `${budgets.ai.limit} AI page reads a day; today's ran out at ${when(budgets.ai.reachedAt)}. The rest wait until tomorrow.` });
   if (scan?.failed.length)
-    list.push({ level: "info", text: `Could not reach in the last scan: ${scan.failed.join(", ")}. They are retried next time.` });
-  for (const [step, label] of [["imap", "Job alert email"], ["sheet", "Google Sheet"], ["research", "Lead checking"], ["companies", "Careers pages"]])
-    if (latest[step]?.result?.error) list.push({ level: "error", text: `${label} step failed: ${latest[step].result.error}` });
+    list.push({ level: "info", title: `${scan.failed.length} ${scan.failed.length === 1 ? "company site" : "company sites"} could not be opened`,
+      text: `${scan.failed.join(", ")}. The agent tries again in the next run.` });
   return list;
 }
 

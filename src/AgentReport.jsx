@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { AlertCircle, CheckCircle2, Clock, Inbox, Loader2, RotateCw, Search, ShieldCheck, Users } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, Clock, Inbox, Loader2, RotateCw, Search, ShieldCheck, X } from "lucide-react";
 
 // Staff view of what the background agent did: whether it is running, how many
 // jobs it found and checked, how many reached students, and what holds it back.
@@ -27,10 +27,10 @@ const STATE = {
 };
 
 const BUDGETS = [
-  ["research", "Lead checks", "web searches to check a lead from LinkedIn, Naukri or an alert"],
-  ["discovery", "Job searches", "searches that look for new fresher jobs"],
-  ["companies", "Company finder", "searches that find new employers to watch"],
-  ["ai", "AI page reads", "pages read by AI when they carry no job data"],
+  ["research", "Lead checks", "Web searches to check a lead from LinkedIn, Naukri or an alert"],
+  ["discovery", "Job searches", "Searches that look for new fresher jobs"],
+  ["companies", "Company finder", "Searches that find new employers to watch"],
+  ["ai", "AI page reads", "Pages read by AI when they carry no job data"],
 ];
 
 // One line per step of an hourly cycle, in plain words.
@@ -74,11 +74,20 @@ function cycleLines(steps) {
   return lines;
 }
 
-export default function AgentReport({ api }) {
+const TABS = [
+  ["overview", "Overview"],
+  ["week", "Last 7 days"],
+  ["log", "Hourly log"],
+  ["details", "Technical details"],
+];
+
+export default function AgentReport({ api, onReview, details }) {
   const [report, setReport] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [tab, setTab] = useState("overview");
+  const [period, setPeriod] = useState("today");
 
   async function load() {
     setLoading(true);
@@ -101,11 +110,16 @@ export default function AgentReport({ api }) {
       </section>
     );
 
-  const { health, now, days, queue, budgets, live, problems, cycles, autoPublish, scan, totals } = report;
+  const { health, now, days, queue, budgets, live, problems, cycles, autoPublish } = report;
   const today = days[0];
   const state = STATE[health.state];
-  const max = Math.max(1, ...days.map((d) => d.found.total));
   const shownCycles = showAll ? cycles : cycles.slice(0, 6);
+  const span = period === "today" ? [today] : days;
+  const sum = (pick) => span.reduce((total, day) => total + pick(day), 0);
+  const found = {
+    total: sum((d) => d.found.total), emails: sum((d) => d.found.emails), web: sum((d) => d.found.web),
+    careers: sum((d) => d.found.careers), other: sum((d) => d.found.feeds + d.found.other),
+  };
 
   return (
     <div className="ar">
@@ -114,156 +128,222 @@ export default function AgentReport({ api }) {
         <div>
           <h2>{state.label}</h2>
           <p>
-            {health.lastAt ? <>Last report {ago(health.lastAt, now)} ({time(health.lastAt)})</> : "No report yet"}
-            {" · "}next hourly cycle at {time(health.nextAt)}
-            {scan ? <> · last job scan found {plural(scan.leads, "lead")}</> : null}
+            {health.lastAt ? <>Last run {ago(health.lastAt, now)}</> : "No run yet"}
+            {" · "}Next run at {time(health.nextAt)}
           </p>
+        </div>
+        <div className="ar-live">
+          <b>{live}</b>
+          <span>{live === 1 ? "job is" : "jobs are"} live for students now</span>
         </div>
         <button className="button" onClick={load} disabled={loading}>
           {loading ? <Loader2 size={15} className="spin" /> : <RotateCw size={15} />} Refresh
         </button>
       </section>
 
-      {problems.length > 0 && (
-        <section className="ar-panel">
-          <h3>What is holding the agent back</h3>
-          <ul className="ar-problems">
-            {problems.map((p, i) => (
-              <li key={i} className={p.level}>
-                <AlertCircle size={16} aria-hidden="true" />
-                <span>{p.text}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <div className="stats-grid ar-stats">
-        <Tile icon={Inbox} label="New jobs found today" value={today.found.total}
-          note={`${today.found.emails} from alert emails · ${today.found.web} web · ${today.found.careers} careers pages`} />
-        <Tile icon={Search} label="Checked by the agent today" value={today.checked.total}
-          note={`${today.screenedOut} more screened out on arrival`} />
-        <Tile icon={ShieldCheck} label="Published today" value={today.published.agent + today.published.staff}
-          note={`${today.published.agent} by the agent · ${today.published.staff} by staff`} />
-        <Tile icon={Users} label="Live for students now" value={live}
-          note={autoPublish ? "Official fresher jobs go live automatically" : "Each job waits for staff approval"} />
+      <div className="ar-tabs" role="tablist" aria-label="Agent report">
+        {TABS.map(([id, label]) => (
+          <button key={id} role="tab" id={`ar-tab-${id}`} aria-selected={tab === id} aria-controls="ar-tabpanel"
+            className={tab === id ? "active" : ""} onClick={() => setTab(id)}>
+            {label}
+            {id === "overview" && problems.length > 0 && <span className="ar-count">{problems.length}</span>}
+          </button>
+        ))}
       </div>
 
-      <section className="ar-panel">
-        <h3>Where the jobs go</h3>
-        <p className="ar-sub">Last 7 days. Every new job is screened on arrival; the rest wait for the agent to check them against a full job description.</p>
-        <ol className="ar-flow">
-          <li><b>{totals.found}</b><span>new jobs found</span></li>
-          <li><b>{days.reduce((s, d) => s + d.screenedOut, 0)}</b><span>screened out on arrival (experience, senior or outside India)</span></li>
-          <li><b>{totals.checked}</b><span>checked by the agent</span></li>
-          <li className="good"><b>{totals.published}</b><span>published to students</span></li>
-        </ol>
-        <div className="ar-queue">
-          <div><b>{queue.leads}</b> leads waiting for the agent{queue.groups !== queue.leads ? ` (${queue.groups} distinct jobs)` : ""}</div>
-          <div><b>{queue.needsStaff}</b> need a person: in Verification review under "Leads to check"</div>
-          <div><b>{queue.notFound}</b> where the agent found no full description</div>
-        </div>
-        {autoPublish && (
-          <p className="ar-note">
-            <CheckCircle2 size={14} /> Auto-publish is on. When the agent confirms a fresher job on the employer's own site it goes
-            live straight away, so "Ready to Publish" in Verification review is usually empty.
-          </p>
-        )}
-      </section>
-
-      <section className="ar-panel">
-        <h3>Day by day</h3>
-        <div className="ar-table-wrap">
-          <table className="ar-table">
-            <thead>
-              <tr>
-                <th scope="col">Day</th>
-                <th scope="col">Found</th>
-                <th scope="col" className="ar-bar-col"><span className="sr-only">Found, as a bar</span></th>
-                <th scope="col">Screened out</th>
-                <th scope="col">Checked</th>
-                <th scope="col">Rejected</th>
-                <th scope="col">For staff</th>
-                <th scope="col">Published</th>
-              </tr>
-            </thead>
-            <tbody>
-              {days.map((d) => (
-                <tr key={d.day}>
-                  <th scope="row">{dayName(d.day, today.day)}</th>
-                  <td title={`${d.found.emails} alert emails · ${d.found.web} web · ${d.found.careers} careers pages · ${d.found.feeds + d.found.other} other`}>
-                    {d.found.total}
-                  </td>
-                  <td className="ar-bar-col"><span className="ar-bar" style={{ width: `${(d.found.total / max) * 100}%` }} /></td>
-                  <td>{d.screenedOut}</td>
-                  <td>{d.checked.total}</td>
-                  <td>{d.checked.rejected}</td>
-                  <td>{d.checked.needsStaff + d.checked.notFound}</td>
-                  <td className={d.published.agent + d.published.staff ? "good" : ""}>{d.published.agent + d.published.staff}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="ar-panel">
-        <h3>Daily limits</h3>
-        <p className="ar-sub">Paid searches and AI reads reset at midnight India time.</p>
-        <div className="ar-budgets">
-          {BUDGETS.filter(([kind]) => budgets[kind]).map(([kind, label, what]) => {
-            const b = budgets[kind];
-            const full = b.limit > 0 && b.today >= b.limit;
-            return (
-              <div key={kind} className="ar-budget">
-                <div><b>{label}</b><span>{b.today} of {b.limit}</span></div>
-                <div className="ar-meter" role="meter" aria-valuemin={0} aria-valuemax={b.limit} aria-valuenow={b.today} aria-label={label}>
-                  <span className={full ? "full" : ""} style={{ width: `${b.limit ? Math.min(100, (b.today / b.limit) * 100) : 0}%` }} />
-                </div>
-                <small>{full && b.reachedAt ? `Used up at ${time(b.reachedAt)}` : what}</small>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="ar-panel">
-        <h3>Recent hourly cycles</h3>
-        {cycles.length ? (
+      <div id="ar-tabpanel" role="tabpanel" aria-labelledby={`ar-tab-${tab}`}>
+        {tab === "overview" && (
           <>
-            <ul className="ar-cycles">
-              {shownCycles.map((c) => (
-                <li key={c.startedAt}>
-                  <div className="ar-cycle-time">
-                    <Clock size={14} /> {time(c.startedAt)}
-                    <small>{Math.max(1, Math.round((c.endedAt - c.startedAt) / 60000))} min</small>
-                  </div>
-                  <ul>
-                    {cycleLines(c.steps).map(([tone, text], i) => <li key={i} className={tone}>{text}</li>)}
-                  </ul>
+            <section className="ar-panel">
+              <h3><span className="ar-num">1</span> Needs your attention</h3>
+              {problems.length ? (
+                <ul className="ar-problems">
+                  {problems.map((p, i) => (
+                    <li key={i} className={p.level}>
+                      <AlertCircle size={18} aria-hidden="true" />
+                      <div>
+                        <b>{p.title}</b>
+                        <p>{p.text}</p>
+                        {p.fix && <p className="ar-fix"><span>What to do:</span> {p.fix}</p>}
+                        {p.review && onReview && (
+                          <button className="button" onClick={onReview}>Open Verification review <ArrowRight size={14} /></button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="ar-ok"><CheckCircle2 size={16} /> Nothing needs your attention.</p>
+              )}
+            </section>
+
+            <section className="ar-panel">
+              <div className="ar-head">
+                <h3><span className="ar-num">2</span> How jobs moved</h3>
+                <div className="ar-switch" role="group" aria-label="Period">
+                  <button aria-pressed={period === "today"} onClick={() => setPeriod("today")}>Today</button>
+                  <button aria-pressed={period === "week"} onClick={() => setPeriod("week")}>Last 7 days</button>
+                </div>
+              </div>
+              <ol className="ar-steps">
+                <Step icon={Inbox} value={found.total} label="Found"
+                  text="New jobs from alert emails, web search and company careers pages." />
+                <Step icon={X} value={sum((d) => d.screenedOut)} label="Removed at once" tone="muted"
+                  text="Asked for experience, were senior roles or were outside India." />
+                <Step icon={Search} value={sum((d) => d.checked.total)} label="Checked by the agent"
+                  text="The agent looked for the full job description to confirm it is for freshers." />
+                <Step icon={ShieldCheck} value={sum((d) => d.published.agent + d.published.staff)} label="Published" tone="good"
+                  text={`Shown to students. ${sum((d) => d.published.agent)} by the agent, ${sum((d) => d.published.staff)} by staff.`} />
+              </ol>
+              <p className="ar-sub ar-sources">
+                Where the jobs came from: {found.emails} alert emails · {found.web} web search · {found.careers} careers pages
+                {found.other ? ` · ${found.other} other` : ""}
+              </p>
+            </section>
+
+            <section className="ar-panel">
+              <h3><span className="ar-num">3</span> Waiting right now</h3>
+              <ul className="ar-waiting">
+                <li><b>{queue.leads}</b><span>leads waiting for the agent to check them</span></li>
+                <li>
+                  <b>{queue.needsStaff}</b><span>leads that need a person to decide</span>
+                  {queue.needsStaff > 0 && onReview && <button className="ar-link" onClick={onReview}>Review them</button>}
                 </li>
-              ))}
-            </ul>
-            {cycles.length > 6 && (
-              <button className="ar-more" onClick={() => setShowAll(!showAll)}>
-                {showAll ? "Show fewer" : `Show all ${cycles.length} cycles`}
-              </button>
-            )}
+                <li><b>{queue.notFound}</b><span>leads where the agent found no full job description</span></li>
+              </ul>
+              {autoPublish && (
+                <p className="ar-note">
+                  <CheckCircle2 size={14} /> Auto-publish is on: when the agent confirms a fresher job on the company's own website,
+                  it goes live at once. That is why "Ready to Publish" in Verification review is usually empty.
+                </p>
+              )}
+            </section>
+
+            <section className="ar-panel">
+              <h3><span className="ar-num">4</span> Daily limits</h3>
+              <p className="ar-sub">Paid searches the agent may use each day. They reset at midnight India time.</p>
+              <div className="ar-budgets">
+                {BUDGETS.filter(([kind]) => budgets[kind]).map(([kind, label, what]) => {
+                  const b = budgets[kind];
+                  const full = b.limit > 0 && b.today >= b.limit;
+                  return (
+                    <div key={kind} className="ar-budget">
+                      <div><b>{label}</b><span>{b.today} of {b.limit} used</span></div>
+                      <div className="ar-meter" role="meter" aria-valuemin={0} aria-valuemax={b.limit} aria-valuenow={b.today} aria-label={label}>
+                        <span className={full ? "full" : ""} style={{ width: `${b.limit ? Math.min(100, (b.today / b.limit) * 100) : 0}%` }} />
+                      </div>
+                      <small>{full && b.reachedAt ? `Used up at ${time(b.reachedAt)}. ${what}.` : `${what}.`}</small>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           </>
-        ) : (
-          <p className="ar-sub">The first hourly cycle after this update will appear here.</p>
         )}
-      </section>
+
+        {tab === "week" && (
+          <section className="ar-panel">
+            <h3>Last 7 days, day by day</h3>
+            <dl className="ar-legend">
+              <div><dt>Found</dt><dd>new jobs that came in</dd></div>
+              <div><dt>Removed</dt><dd>dropped at once (experience, senior, outside India)</dd></div>
+              <div><dt>Checked</dt><dd>looked up by the agent</dd></div>
+              <div><dt>Rejected</dt><dd>checked and not for freshers</dd></div>
+              <div><dt>For staff</dt><dd>the agent was unsure or found no description</dd></div>
+              <div><dt>Published</dt><dd>shown to students</dd></div>
+            </dl>
+            <div className="ar-table-wrap">
+              <table className="ar-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col">Found</th>
+                    <th scope="col">Removed</th>
+                    <th scope="col">Checked</th>
+                    <th scope="col">Rejected</th>
+                    <th scope="col">For staff</th>
+                    <th scope="col">Published</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {days.map((d) => (
+                    <tr key={d.day}>
+                      <th scope="row">{dayName(d.day, today.day)}</th>
+                      <td title={`${d.found.emails} alert emails · ${d.found.web} web · ${d.found.careers} careers pages`}>{d.found.total}</td>
+                      <td>{d.screenedOut}</td>
+                      <td>{d.checked.total}</td>
+                      <td>{d.checked.rejected}</td>
+                      <td>{d.checked.needsStaff + d.checked.notFound}</td>
+                      <td className={d.published.agent + d.published.staff ? "good" : ""}>{d.published.agent + d.published.staff}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row">Total</th>
+                    <td>{days.reduce((t, d) => t + d.found.total, 0)}</td>
+                    <td>{days.reduce((t, d) => t + d.screenedOut, 0)}</td>
+                    <td>{days.reduce((t, d) => t + d.checked.total, 0)}</td>
+                    <td>{days.reduce((t, d) => t + d.checked.rejected, 0)}</td>
+                    <td>{days.reduce((t, d) => t + d.checked.needsStaff + d.checked.notFound, 0)}</td>
+                    <td className="good">{days.reduce((t, d) => t + d.published.agent + d.published.staff, 0)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        )}
+
+        {tab === "log" && (
+          <section className="ar-panel">
+            <h3>Hourly log</h3>
+            <p className="ar-sub">The agent runs once an hour. Each run reads emails, checks leads and reads careers pages.
+              Green is fine, orange needs a look, red failed.</p>
+            {cycles.length ? (
+              <>
+                <ul className="ar-cycles">
+                  {shownCycles.map((c) => (
+                    <li key={c.startedAt}>
+                      <div className="ar-cycle-time">
+                        <Clock size={14} /> {time(c.startedAt)}
+                        <small>took {Math.max(1, Math.round((c.endedAt - c.startedAt) / 60000))} min</small>
+                      </div>
+                      <ul>
+                        {cycleLines(c.steps).map(([tone, text], i) => <li key={i} className={tone}>{text}</li>)}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+                {cycles.length > 6 && (
+                  <button className="ar-more" onClick={() => setShowAll(!showAll)}>
+                    {showAll ? "Show fewer" : `Show all ${cycles.length} runs`}
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="ar-sub">The next hourly run will appear here.</p>
+            )}
+          </section>
+        )}
+
+        {tab === "details" && (
+          <>
+            <p className="ar-sub">For the developer: every source the hourly job scan opened, and its result.</p>
+            {details}
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-function Tile({ icon: Icon, label, value, note }) {
+function Step({ icon: Icon, value, label, text, tone = "" }) {
   return (
-    <div className="stat-card">
-      <div><span>{label}</span><Icon size={18} /></div>
-      <strong>{value}</strong>
-      <small>{note}</small>
-    </div>
+    <li className={tone}>
+      <Icon size={17} aria-hidden="true" />
+      <b>{value}</b>
+      <strong>{label}</strong>
+      <span>{text}</span>
+    </li>
   );
 }

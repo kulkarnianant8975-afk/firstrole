@@ -81,7 +81,7 @@ test("the report counts found, screened, checked and published jobs per India da
   assert.equal(report.queue.leads, 1);
   assert.equal(report.budgets.research.today, 1);
   assert.equal(report.budgets.research.reachedAt, NOW - 5 * HOUR);
-  assert.ok(report.problems.some((p) => p.level === "warn" && /Daily check limit reached/.test(p.text)));
+  assert.ok(report.problems.some((p) => p.level === "warn" && /Daily check limit reached/.test(p.title)));
   // Nothing logged yet: the agent has never reported.
   assert.equal(report.health.state, "stopped");
   assert.equal(report.autoPublish, true);
@@ -98,10 +98,10 @@ test("cycles group logged steps and health follows the last report", async () =>
   assert.equal(report.cycles.length, 2);
   assert.equal(report.cycles[0].steps.imap.excluded, 2);
   assert.equal(report.latest.imap.result.messages, 3);
-  assert.ok(report.problems.some((p) => p.level === "error" && /Lead checking step failed: boom/.test(p.text)));
+  assert.ok(report.problems.some((p) => p.level === "error" && /Checking leads failed/.test(p.title) && /boom/.test(p.text)));
 
   assert.equal((await agentReport(d, {}, NOW + 2 * HOUR)).health.state, "late");
-  assert.ok((await agentReport(d, {}, NOW + 2 * HOUR)).problems.some((p) => /No web search key/.test(p.text)));
+  assert.ok((await agentReport(d, {}, NOW + 2 * HOUR)).problems.some((p) => /Web search is not set up/.test(p.title)));
   assert.equal(await pruneAgentLog(d, NOW + 31 * 24 * HOUR), 3);
 });
 

@@ -678,8 +678,8 @@ function App() {
             "Official career pages and public recruiting contacts for the future.",
           ],
           runs: [
-            "A clear view of every search.",
-            "Follow discovery, evidence checks and source coverage.",
+            "What the agent did.",
+            "Is it running, what it found, and what needs your attention.",
           ],
           review: [
             "Trust starts with a second look.",
@@ -2220,109 +2220,113 @@ function App() {
             </>
           )}
           {isStaff && page === "runs" && (
-            <>
-              <AgentReport api={api} />
-              <h2 className="ar-heading">Hourly job scan details</h2>
-              <div className="notice">
-                <Radio size={19} />
-                <div>
-                  <b>Every source gets a visible outcome.</b>
-                  <p>
-                    Scheduled scans run in the background. Manual scans resume
-                    from their saved checkpoint. A blocked source is reported
-                    as incomplete coverage.
-                  </p>
+            <AgentReport
+              api={api}
+              onReview={() => navigate("review")}
+              details={
+                <>
+                <div className="notice">
+                  <Radio size={19} />
+                  <div>
+                    <b>Every source gets a visible outcome.</b>
+                    <p>
+                      Scheduled scans run in the background. Manual scans resume
+                      from their saved checkpoint. A blocked source is reported
+                      as incomplete coverage.
+                    </p>
+                  </div>
                 </div>
-              </div>
-              {data.coverage?.length > 0 && (
-                <section className="run-panel">
-                  <h2>Discovery and verification by role</h2>
-                  {data.coverage.map((row) => (
-                    <div className="run-event" key={row.track}>
-                      <div>
-                        <b>{row.track}</b>
-                        <p>{row.leads} leads · {row.matched} checked against an official posting · {row.held} in review · {row.rejected} rejected</p>
-                      </div>
-                      <span>{row.verified} with current verification</span>
-                    </div>
-                  ))}
-                </section>
-              )}
-              {data.runs.length ? (
-                <div className="run-list">
-                  {data.runs.map((r) => (
-                    <section className="run-panel" key={r.id}>
-                      <div className="section-heading">
+                {data.coverage?.length > 0 && (
+                  <section className="run-panel">
+                    <h2>Discovery and verification by role</h2>
+                    {data.coverage.map((row) => (
+                      <div className="run-event" key={row.track}>
                         <div>
-                          <h2>{"Fresher discovery search"}</h2>
-                          <small className="muted">
-                            {date(r.createdAt)} · {r.step} of {r.total} source
-                            steps
-                          </small>
+                          <b>{row.track}</b>
+                          <p>{row.leads} leads · {row.matched} checked against an official posting · {row.held} in review · {row.rejected} rejected</p>
                         </div>
-                        <span
-                          className={`badge ${r.status === "completed" ? "green" : "amber"}`}
-                        >
-                          {r.status}
-                        </span>
+                        <span>{row.verified} with current verification</span>
                       </div>
-                      <div className="progress-bar">
-                        <span
-                          style={{
-                            width: `${(r.step / r.total) * 100}%`,
-                          }}
-                        />
-                      </div>
-                      {r.events.map((e, i) => (
-                        <div className="run-event" key={i}>
-                          {e.status === "error" || e.status === "retrying" ? (
-                            <AlertCircle className="amber-text" size={20} />
-                          ) : (
-                            <CheckCircle2 size={20} />
-                          )}
+                    ))}
+                  </section>
+                )}
+                {data.runs.length ? (
+                  <div className="run-list">
+                    {data.runs.map((r) => (
+                      <section className="run-panel" key={r.id}>
+                        <div className="section-heading">
                           <div>
-                            <b>{e.label}</b>
-                            <p>{e.message}</p>
-                            {e.failures?.length > 0 && (
-                              <details>
-                                <summary>Pages requiring attention</summary>
-                                <ul>
-                                  {e.failures.map((failure) => (
-                                    <li key={failure.url}>
-                                      {safeLink(failure.url) ? (
-                                        <a href={safeLink(failure.url)} target="_blank" rel="noreferrer">
-                                          {failure.url}
-                                        </a>
-                                      ) : "Source page"}
-                                      {" · "}{failure.reason}
-                                    </li>
-                                  ))}
-                                </ul>
-                              </details>
-                            )}
+                            <h2>{"Fresher discovery search"}</h2>
+                            <small className="muted">
+                              {date(r.createdAt)} · {r.step} of {r.total} source
+                              steps
+                            </small>
                           </div>
-                          {e.count > 0 && <span>{e.count} leads</span>}
+                          <span
+                            className={`badge ${r.status === "completed" ? "green" : "amber"}`}
+                          >
+                            {r.status}
+                          </span>
                         </div>
-                      ))}
-                      {r.status === "running" && (
-                        <div className="run-event">
-                          <Loader2 className="spin" size={19} />
-                          <b>Checking the next source…</b>
+                        <div className="progress-bar">
+                          <span
+                            style={{
+                              width: `${(r.step / r.total) * 100}%`,
+                            }}
+                          />
                         </div>
-                      )}
-                    </section>
-                  ))}
-                </div>
-              ) : (
-                <Empty
-                  icon={Radio}
-                  title="Your agent’s work, made visible."
-                  text="Start a search to see which sources were checked, what was found and what needs a closer look."
-                  action={"Run new search"}
-                  onAction={startSearch}
-                />
-              )}
-            </>
+                        {r.events.map((e, i) => (
+                          <div className="run-event" key={i}>
+                            {e.status === "error" || e.status === "retrying" ? (
+                              <AlertCircle className="amber-text" size={20} />
+                            ) : (
+                              <CheckCircle2 size={20} />
+                            )}
+                            <div>
+                              <b>{e.label}</b>
+                              <p>{e.message}</p>
+                              {e.failures?.length > 0 && (
+                                <details>
+                                  <summary>Pages requiring attention</summary>
+                                  <ul>
+                                    {e.failures.map((failure) => (
+                                      <li key={failure.url}>
+                                        {safeLink(failure.url) ? (
+                                          <a href={safeLink(failure.url)} target="_blank" rel="noreferrer">
+                                            {failure.url}
+                                          </a>
+                                        ) : "Source page"}
+                                        {" · "}{failure.reason}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </details>
+                              )}
+                            </div>
+                            {e.count > 0 && <span>{e.count} leads</span>}
+                          </div>
+                        ))}
+                        {r.status === "running" && (
+                          <div className="run-event">
+                            <Loader2 className="spin" size={19} />
+                            <b>Checking the next source…</b>
+                          </div>
+                        )}
+                      </section>
+                    ))}
+                  </div>
+                ) : (
+                  <Empty
+                    icon={Radio}
+                    title="Your agent’s work, made visible."
+                    text="Start a search to see which sources were checked, what was found and what needs a closer look."
+                    action={"Run new search"}
+                    onAction={startSearch}
+                  />
+                )}
+                </>
+              }
+            />
           )}
           <footer>
             <span className="footer-brand">firstrole.</span>
