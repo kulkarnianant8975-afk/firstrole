@@ -2,7 +2,7 @@
 // careers page, so the worker keeps a list of companies and reads each careers
 // page about once a week. The list grows from the Google Sheet contacts and from a
 // few daily web searches for IT companies in Indian cities.
-import { assess, digest, plain, roleFor, validHTTPS } from "./policy.mjs";
+import { assess, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays } from "./policy.mjs";
 import { jobObjects } from "./lead-intake.mjs";
 import { findCareerPage, detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
@@ -137,7 +137,7 @@ async function readCareers(company, env, spend) {
   const saved = JSON.parse(company.payload || "{}");
   if (saved.sitemap) {
     const read = await sitemapPostings(saved.sitemap, { seen: saved.seen,
-      limit: Number(env.FIRSTROLE_SITEMAP_PAGES_PER_RUN) || 30 });
+      limit: Number(env.FIRSTROLE_SITEMAP_PAGES_PER_RUN) || 30, newerThanDays: newJobDays(env) });
     const postings = read.found.filter(({ posting }) => roleFor(posting.title, plain(posting.description || "")));
     return {
       status: read.blocked ? "blocked" : postings.length ? "ok" : "no-jobs",
@@ -192,7 +192,7 @@ async function readCareers(company, env, spend) {
 export async function checkCompanies(db, env, { limit = 15, now = Date.now() } = {}) {
   const due = (await db.prepare("SELECT * FROM companies WHERE next_check_at<=? ORDER BY next_check_at ASC LIMIT ?")
     .bind(now, limit).all()).results;
-  const counts = { checked: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, errors: 0, pagesRead: 0 };
+  const counts = { checked: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, errors: 0, pagesRead: 0, old: 0 };
   const spend = async (kind, query) => {
     const ticket = await spendSearch(db, env, kind, query, { now });
     if (ticket.ok) counts.aiReads++;
@@ -210,6 +210,10 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
     let jobs = 0;
     // Board jobs carry their own requisition ids; the daily run rechecks the eligible ones.
     for (const job of result.boardJobs || []) {
+      if (postedTooLongAgo(job, env, now) && !(await db.prepare("SELECT id FROM jobs WHERE id=?").bind(job.id).first())) {
+        counts.old++;
+        continue;
+      }
       await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload
         WHERE jobs.status<>'verified'`)
@@ -220,6 +224,10 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
       else counts.held++;
     }
     for (const { posting, page } of result.postings) {
+      if (postedTooLongAgo({ postedDate: posting.datePosted }, env, now)) {
+        counts.old++;
+        continue;
+      }
       const verdict = judgePosting(posting, page.url, company.name);
       if (verdict.outcome === "rejected") {
         counts.blocked++;

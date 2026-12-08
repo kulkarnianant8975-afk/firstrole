@@ -7,7 +7,7 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, validHTTPS, experienceConflict, leadExclusion } from "./policy.mjs";
+import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -30,7 +30,6 @@ import { readPublicPage } from "./page-reader.mjs";
 import { aiAvailable, extractJobs } from "./ai-reader.mjs";
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
-const FRESH_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_PAGES = 4;
 // Sites the agent cannot read or that hold no description of their own.
 const unreadable =
@@ -277,7 +276,7 @@ function priority(group) {
 
 // Leads waiting for the agent, in the order it will check them: fresher titles
 // first, then jobs seen in several alerts, newest first within each.
-export async function researchQueue(db, now = Date.now()) {
+export async function researchQueue(db, now = Date.now(), env = {}) {
   const rows = (await db.prepare(`SELECT * FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
     AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`).bind().all()).results;
   const groups = new Map();
@@ -285,8 +284,8 @@ export async function researchQueue(db, now = Date.now()) {
     const lead = JSON.parse(row.payload);
     if (lead.reviewTier === "staff-checked" || leadExclusion(lead)) continue;
     if (lead.research && now - lead.research.checkedAt <= RETRY_MS) continue;
-    // Alerts older than two weeks have usually closed; they are not worth a search.
-    if (!Number.isFinite(lead.checkedAt) || now - lead.checkedAt > FRESH_MS) continue;
+    // Only recently posted openings are worth a search.
+    if (!Number.isFinite(lead.checkedAt) || leadTooOld(lead, env, now)) continue;
     const key = groupKey(lead);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ row, lead });
@@ -299,7 +298,7 @@ export async function researchQueue(db, now = Date.now()) {
 
 export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now() } = {}) {
   if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
-  const queue = (await researchQueue(db, now)).slice(0, maxGroups);
+  const queue = (await researchQueue(db, now, env)).slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
     errors: 0, searches: 0, aiReads: 0, freeReads: 0, deferred: 0 };
   let budgetUsed = false;
@@ -329,6 +328,10 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
       counts.deferred += group.length;
       return;
     }
+    // An official page posted before the window is not a new opening.
+    if (found.outcome === "official" && postedTooLongAgo(found.job, env))
+      found = { ...found, outcome: "rejected",
+        reason: `The employer's page says it was posted on ${found.job.postedDate}, more than ${newJobDays(env)} days ago.` };
     if (found.searched === false) counts.freeReads++;
     counts.researched += group.length;
     const research = {

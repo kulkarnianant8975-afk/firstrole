@@ -207,3 +207,16 @@ for (const title of ["Data Analytics Fresher Jobs - Find 59 Vacancies in Dec 202
   test("job-listing page is not a lead: " + title, () => assert.notEqual(leadExclusion({ title, location: "" }), null));
 for (const title of ["Junior Developer / Developer Trainee (Python & Django) Jobs at IVBM Pvt Ltd", "Zensar junior Python developer 2026"])
   test("single vacancy page stays a lead: " + title, () => assert.equal(leadExclusion({ title, location: "" }), null));
+
+test("only openings posted in the last few days count as new", async () => {
+  const { postedTooLongAgo, leadTooOld, newJobDays } = await import("../server/policy.mjs");
+  const now = Date.parse("2026-12-08T06:30:00Z"); // 12:00 in India
+  assert.equal(newJobDays({}), 4);
+  assert.equal(newJobDays({ FIRSTROLE_NEW_JOB_DAYS: "3" }), 3);
+  assert.equal(postedTooLongAgo({ postedDate: "2026-12-04" }, {}, now), false);
+  assert.equal(postedTooLongAgo({ postedDate: "2026-12-03" }, {}, now), true);
+  assert.equal(postedTooLongAgo({ postedDate: "2026-12-04" }, { FIRSTROLE_NEW_JOB_DAYS: "3" }, now), true);
+  assert.equal(postedTooLongAgo({}, {}, now), false);
+  assert.equal(leadTooOld({ checkedAt: now - 3 * 86400000 }, {}, now), false);
+  assert.equal(leadTooOld({ checkedAt: now - 5 * 86400000 }, {}, now), true);
+});

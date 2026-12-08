@@ -151,6 +151,14 @@ runs out wait for the next day. Today's usage is shown under Connections.
 - Otherwise the lead stays in Leads to check with whatever the agent found.
   Leads are looked up again after 7 days.
 
+## Only recent openings
+
+The agent collects only openings posted in the last `FIRSTROLE_NEW_JOB_DAYS`
+(default 4) days. A job whose employer page gives an older posted date is not
+added; a lead from an alert or web search is checked, and listed under "Leads to
+check", only while it arrived within that window. Jobs found earlier stay and are
+rechecked as before until they close.
+
 ## Company finder
 
 Small companies often post fresher jobs only on their own careers page. The worker

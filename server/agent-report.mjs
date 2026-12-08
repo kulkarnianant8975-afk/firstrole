@@ -2,7 +2,7 @@
 // every hourly cycle in agent_log; this report joins that with the jobs, sources,
 // decisions and search ledger to answer: is the agent running, how many jobs did
 // it find and check, how many reached students, and what is holding it back.
-import { visible, leadExclusion, validHTTPS } from "./policy.mjs";
+import { visible, leadExclusion, leadTooOld, newJobDays, validHTTPS } from "./policy.mjs";
 import { indiaDayStart, searchUsage } from "./search-budget.mjs";
 import { researchQueue } from "./lead-research.mjs";
 
@@ -158,7 +158,7 @@ function problems({ health, budgets, queue, scan, latest, env }) {
     const days = Math.ceil(queue.groups / Math.max(research.limit, 1));
     list.push({ level: "warn", title: "Daily check limit reached",
       text: `The agent can check ${research.limit} leads a day. Today's ${research.limit} were used up at ${when(research.reachedAt)}. ` +
-        `${queue.leads} leads are waiting, which is about ${days} ${days === 1 ? "day" : "days"} of work. Leads older than 14 days are dropped.`,
+        `${queue.leads} leads are waiting, which is about ${days} ${days === 1 ? "day" : "days"} of work. Leads older than ${newJobDays(env)} days are dropped.`,
       fix: "Buy a paid Brave Search plan, then raise FIRSTROLE_RESEARCH_SEARCHES_PER_DAY." });
   }
   if (queue.toCheck.total > 0) {
@@ -194,7 +194,7 @@ export async function agentReport(db, env, now = Date.now()) {
     .bind().all()).results;
   const latest = Object.fromEntries(latestRows.map((row) => [row.step, { at: row.created_at, result: JSON.parse(row.payload) }]));
 
-  const waiting = await researchQueue(db, now);
+  const waiting = await researchQueue(db, now, env);
   const queue = {
     groups: waiting.length,
     leads: waiting.reduce((sum, group) => sum + group.length, 0),
@@ -206,7 +206,7 @@ export async function agentReport(db, env, now = Date.now()) {
   const toCheck = { total: 0, unsure: 0, noDescription: 0, notChecked: 0 };
   for (const row of leadRows) {
     const lead = JSON.parse(row.payload);
-    if (!validHTTPS(lead.discoveryUrl) || leadExclusion(lead)) continue;
+    if (!validHTTPS(lead.discoveryUrl) || leadExclusion(lead) || leadTooOld(lead, env, now)) continue;
     toCheck.total++;
     toCheck[leadGroup(lead)]++;
   }
@@ -229,6 +229,7 @@ export async function agentReport(db, env, now = Date.now()) {
   return {
     now, health, live, queue, budgets, scan, days, totals, latest,
     autoPublish: env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1",
+    newJobDays: newJobDays(env),
     cycles: await cycles(db),
     problems: problems({ health, budgets, queue, scan, latest, env }),
   };

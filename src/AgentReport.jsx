@@ -65,7 +65,8 @@ function cycleLines(steps) {
     lines.push(["ok", c.checked
       ? `Careers pages: ${plural(c.checked, "company", "companies")} read` +
         (c.pagesRead ? ` (${plural(c.pagesRead, "job page")})` : "") +
-        `, ${plural(c.jobs, "job")} found, ${c.published} published` + (c.blocked ? `, ${c.blocked} rejected` : "")
+        `, ${plural(c.jobs, "job")} found, ${c.published} published` + (c.blocked ? `, ${c.blocked} rejected` : "") +
+        (c.old ? `, ${c.old} skipped as posted too long ago` : "")
       : `Careers pages: none due this hour${c.found?.added ? ` · ${c.found.added} new companies added` : ""}`]);
   const scan = steps.scan;
   if (scan && scan.status !== "waiting")
@@ -204,6 +205,7 @@ export default function AgentReport({ api, onReview, details }) {
 
             <section className="ar-panel">
               <h3><span className="ar-num">3</span> Waiting right now</h3>
+              <p className="ar-sub">Only openings from the last {report.newJobDays} days are collected and checked. Older ones are left out.</p>
               <div className="ar-tocheck">
                 <div>
                   <b>{queue.toCheck.total}</b>
@@ -227,8 +229,7 @@ export default function AgentReport({ api, onReview, details }) {
                 <li>
                   <b>{queue.toCheck.notChecked}</b>
                   <span>
-                    <strong>Not checked yet.</strong> {queue.leads} of these are in the agent's queue and are checked as the daily limit allows.
-                    {queue.toCheck.notChecked > queue.leads ? " The rest are older than 14 days, so the agent skips them." : ""}
+                    <strong>Not checked yet.</strong> The agent checks these as its daily limit allows.
                   </span>
                   {queue.toCheck.notChecked > 0 && onReview && <button className="ar-link" onClick={() => onReview("notChecked")}>Open</button>}
                 </li>

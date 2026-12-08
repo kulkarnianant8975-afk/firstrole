@@ -137,6 +137,27 @@ export function leadExclusion({ title = "", location = "" } = {}) {
 }
 
 export const LEAD_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+
+// Only openings posted in the last few days are collected (FIRSTROLE_NEW_JOB_DAYS,
+// default 4). Jobs found earlier are kept and rechecked as before.
+const DAY_MS = 24 * 60 * 60 * 1000;
+export function newJobDays(env = {}) {
+  const days = Number(env.FIRSTROLE_NEW_JOB_DAYS);
+  return Number.isFinite(days) && days > 0 ? days : 4;
+}
+// True when the employer's posted date is before that window (India dates). A job
+// without a posted date is not counted as old.
+export function postedTooLongAgo(job, env = {}, now = Date.now()) {
+  const posted = Date.parse(String(job?.postedDate || "").slice(0, 10));
+  if (!Number.isFinite(posted)) return false;
+  const cutoff = new Date(now + 330 * 60_000 - newJobDays(env) * DAY_MS).toISOString().slice(0, 10);
+  return posted < Date.parse(cutoff);
+}
+// A lead from an alert or web search counts from the last time it arrived.
+export function leadTooOld(lead, env = {}, now = Date.now()) {
+  return postedTooLongAgo(lead, env, now) ||
+    (Number.isFinite(lead.checkedAt) && now - lead.checkedAt > newJobDays(env) * DAY_MS);
+}
 const LEAD_CHECKS = ["linkOpen", "companyReal", "fresher", "india"];
 // Jobs from LinkedIn, Naukri and similar sites have no official board to
 // recheck, so a staff member confirms them by hand and the check lasts 7 days.

@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, leadExclusion, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -286,7 +286,10 @@ async function executeTask(db, env, task) {
     await recordSource(db, job.id, job.discoveryUrl, "indexed-web");
     const existing = await db.prepare("SELECT * FROM jobs WHERE id=?").bind(job.id).first();
     // A catalog scan must not replace evidence already established by a detail recheck.
-    if (!existing) await insertJob(db, job);
+    // New jobs are taken only when recently posted.
+    if (!existing) {
+      if (!postedTooLongAgo(job, env)) await insertJob(db, job);
+    }
     else if (existing.status !== "verified" && !decode(existing).research &&
         (!decode(existing).independentCheck || job.independentCheck))
       await replaceJob(db, job, existing);
@@ -607,7 +610,7 @@ export async function handleAPI(request, env) {
             ...j,
             // A job from LinkedIn, Naukri or the web that staff can check by hand.
             leadReady: !j.official && j.status !== "rejected" &&
-              validHTTPS(j.discoveryUrl) && !leadExclusion(j),
+              validHTTPS(j.discoveryUrl) && !leadExclusion(j) && !leadTooOld(j, env),
           })),
         runs: (staff ? runs : []).map((r) => ({
           ...decode(r),

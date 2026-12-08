@@ -38,3 +38,19 @@ test("job pages are read once, India postings kept, and robots refusals stop the
   assert.deepEqual(Object.keys(second.seen).sort(), [urls[0], urls[4]].sort());
   assert.equal(opened.filter((url) => url === urls[4]).length, 1);
 });
+
+test("newest job numbers are read first and pages unchanged for weeks are skipped", async () => {
+  const now = Date.parse("2026-12-08T06:30:00Z");
+  const sitemap = `<urlset>
+    <url><loc>${ORIGIN}/job/pune/java-developer/287/100</loc><lastmod>2026-11-01</lastmod></url>
+    <url><loc>${ORIGIN}/job/pune/python-developer/287/300</loc><lastmod>2026-12-08</lastmod></url>
+    <url><loc>${ORIGIN}/job/pune/data-analyst/287/200</loc></url></urlset>`;
+  const opened = [];
+  const read = async (url) => {
+    opened.push(url);
+    return { url, html: url.endsWith("sitemap.xml") ? sitemap : "" };
+  };
+  const result = await sitemapPostings(`${ORIGIN}/sitemap.xml`, { read, pause: 0, now });
+  assert.equal(result.candidates, 2);
+  assert.deepEqual(opened.slice(1), [`${ORIGIN}/job/pune/python-developer/287/300`, `${ORIGIN}/job/pune/data-analyst/287/200`]);
+});

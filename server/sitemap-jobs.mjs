@@ -2,7 +2,8 @@
 // pages they ask search engines to read. For those employers the agent reads the
 // sitemap, keeps job pages whose address names an India city (when the site puts
 // cities in its addresses) and an IT title that is not senior, and opens a few
-// new ones each hour. It costs nothing, and robots.txt is honoured on every read.
+// new ones each hour, newest first. It costs nothing, and robots.txt is honoured
+// on every read.
 import { fetchPage, BlockedError } from "./page-reader.mjs";
 import { jobObjects } from "./lead-intake.mjs";
 import { indiaPlace, outsideTracks } from "./policy.mjs";
@@ -15,8 +16,19 @@ const fresherWords = /\b(?:fresher|graduate|trainee|entry|junior|campus|associat
 const jobAddress = /\/(?:jobs?|careers?|openings?|positions?|vacanc(?:y|ies))\//i;
 
 export function sitemapLocations(xml) {
-  return [...String(xml).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((match) => match[1].replace(/&amp;/g, "&"));
+  return sitemapEntries(xml).map((entry) => entry.loc);
 }
+
+// Each <url> with its address and, when given, when it last changed.
+export function sitemapEntries(xml) {
+  return [...String(xml).matchAll(/<(?:url|sitemap)>([\s\S]*?)<\/(?:url|sitemap)>/gi)].map(([, body]) => ({
+    loc: (body.match(/<loc>\s*([^<\s]+)\s*<\/loc>/i)?.[1] || "").replace(/&amp;/g, "&"),
+    lastmod: Date.parse(body.match(/<lastmod>\s*([^<\s]+)\s*<\/lastmod>/i)?.[1] || ""),
+  })).filter((entry) => entry.loc);
+}
+
+// Job systems number vacancies in order, so the largest number is the newest job.
+const jobNumber = (url) => Math.max(0, ...(new URL(url).pathname.match(/\d{4,}/g) || []).map(Number));
 
 // The words of a job address: /job/pune/java-developer/287/104 -> "job pune java developer".
 export function addressWords(url) {
@@ -45,7 +57,8 @@ export function sitemapCandidates(urls, origin) {
       const words = addressWords(url);
       return !seniorWords.test(words) && !outsideTracks(words) && (!citiesInAddress || indiaPlace.test(words));
     })
-    .sort((a, b) => Number(fresherWords.test(addressWords(b))) - Number(fresherWords.test(addressWords(a))));
+    .sort((a, b) => jobNumber(b) - jobNumber(a) ||
+      Number(fresherWords.test(addressWords(b))) - Number(fresherWords.test(addressWords(a))));
 }
 
 function inIndia(posting) {
@@ -60,20 +73,25 @@ function inIndia(posting) {
 
 async function readSitemap(url, read) {
   const { html } = await read(url);
+  if (!/<sitemapindex\b/i.test(html)) return sitemapEntries(html);
   const locations = sitemapLocations(html);
-  if (!/<sitemapindex\b/i.test(html)) return locations;
   // A sitemap index lists further sitemaps; the job ones are usually named so.
   const children = locations.filter((loc) => /job|career|position|vacanc/i.test(loc));
   const urls = [];
   for (const child of (children.length ? children : locations).slice(0, MAX_CHILD_SITEMAPS))
-    urls.push(...sitemapLocations((await read(child)).html));
+    urls.push(...sitemapEntries((await read(child)).html));
   return urls;
 }
 
 // Reads the sitemap and up to `limit` job pages not read before. `seen` maps each
 // page already read to when; pages gone from the sitemap are forgotten.
-export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = fetchPage, pause = 1500, now = Date.now() } = {}) {
-  const urls = await readSitemap(sitemap, read);
+export async function sitemapPostings(sitemap, { seen = {}, limit = 30, read = fetchPage, pause = 1500, now = Date.now(),
+  newerThanDays = 4 } = {}) {
+  // A page unchanged since before the window cannot hold a newer opening.
+  const since = now - (newerThanDays + 1) * 24 * 60 * 60 * 1000;
+  const urls = (await readSitemap(sitemap, read))
+    .filter((entry) => !Number.isFinite(entry.lastmod) || entry.lastmod >= since)
+    .map((entry) => entry.loc);
   const candidates = sitemapCandidates(urls, new URL(sitemap).origin);
   const kept = Object.fromEntries(candidates.filter((url) => seen[url]).map((url) => [url, seen[url]]));
   const fresh = candidates.filter((url) => !seen[url]);
