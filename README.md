@@ -60,6 +60,11 @@ sender). After 8:00 India time the worker emails each student who turned alerts 
 the new jobs matching their role and city, at most once a day, to their signed-in
 Google address only, with a signed one-click unsubscribe link.
 
+Every student sign-in is recorded (Google name and email, first and last visit).
+Staff see the list under Students, with a CSV download. With the same Resend
+settings the worker emails `FIRSTROLE_ADMIN_EMAILS` (or `FIRSTROLE_STAFF_EMAILS`)
+once an hour with the students who joined since the last email.
+
 ## Student subscription (Razorpay)
 
 Students need an active ₹99/month subscription to see jobs, saved jobs and company

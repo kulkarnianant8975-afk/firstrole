@@ -112,8 +112,10 @@ test("resumes: PDFs up to 2 MB only, private to their owner, and removable", asy
 
 test("daily alerts go once a day to the signed-in address, with matching jobs and a working unsubscribe", async (t) => {
   const d = db();
-  addJob(d, verified("pune-java"));
-  addJob(d, verified("mumbai-python", { track: "Python Developer", location: "Mumbai", title: "Python Developer" }));
+  const morning = Date.parse("2026-12-08T03:00:00Z");
+  addJob(d, verified("pune-java", { checkedAt: morning - 3600000 }));
+  addJob(d, verified("mumbai-python", { track: "Python Developer", location: "Mumbai", title: "Python Developer",
+    checkedAt: morning - 3600000 }));
   const env = { DB: d, FIRSTROLE_FREE_TRIAL: "1", RESEND_API_KEY: "re_test", FIRSTROLE_ALERT_FROM: "FirstRole <jobs@firstrole.test>",
     FIRSTROLE_SESSION_SECRET: "secret-0123456789abcdef0123456789", FIRSTROLE_PUBLIC_ORIGIN: "https://firstrole.test" };
   const profile = { track: "Java Developer", location: "Pune", remote: false, alerts: { daily: true }, alertEmail: "attacker@evil.test" };
@@ -125,7 +127,6 @@ test("daily alerts go once a day to the signed-in address, with matching jobs an
     sent.push(JSON.parse(init.body));
     return Response.json({ id: "email_1" });
   });
-  const morning = Date.parse("2026-12-08T03:00:00Z");
   assert.equal((await sendDailyAlerts(d, env, { now: Date.parse("2026-12-08T01:00:00Z") })).reason, "before 8:00 IST");
   assert.equal((await sendDailyAlerts(d, env, { now: morning })).sent, 1);
   assert.equal((await sendDailyAlerts(d, env, { now: morning + 3600000 })).sent, 0);

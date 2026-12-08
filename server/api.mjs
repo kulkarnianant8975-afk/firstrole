@@ -16,6 +16,7 @@ import { aiConfigured, aiProviders } from "./ai-reader.mjs";
 import { browserConfigured } from "./page-reader.mjs";
 import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./student.mjs";
 import { alertsConfigured } from "./job-alerts.mjs";
+import { recordStudent, listStudents, registrationNoticesConfigured } from "./registrations.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
@@ -442,6 +443,16 @@ export async function handleAPI(request, env) {
     const trial = env.FIRSTROLE_FREE_TRIAL === "1";
     if (subscription) subscription.trial = trial;
     const paid = staff || subscription.active || trial;
+    if (path === "/api/state" && request.method === "GET" && !staff)
+      await recordStudent(db, {
+        owner,
+        email: request.headers.get("oai-authenticated-user-email"),
+        name: request.headers.get("oai-authenticated-user-name"),
+      });
+    if (path === "/api/students" && request.method === "GET") {
+      if (!staff) throw err("Staff access is required for this action.", 403);
+      return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env) });
+    }
     if (path === "/api/applications" || path === "/api/resume" || path.startsWith("/api/resume/")) {
       if (!paid) throw err("An active FirstRole subscription is required.", 402);
       return await handleStudent(request, env, { db, owner, path });

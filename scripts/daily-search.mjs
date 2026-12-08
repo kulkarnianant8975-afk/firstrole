@@ -11,6 +11,7 @@ import { backupDaily } from "./backup.mjs";
 import { findCompanies, checkCompanies } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
 import { sendDailyAlerts } from "../server/job-alerts.mjs";
+import { sendRegistrationNotices } from "../server/registrations.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -92,6 +93,8 @@ do {
 
     const alerts = await sendDailyAlerts(env.DB, env).catch((error) => ({ error: error.message }));
     if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
+    const signups = await sendRegistrationNotices(env.DB, env).catch((error) => ({ error: error.message }));
+    if (!signups.skipped && signups.sent !== 0) console.log(JSON.stringify({ signups }));
 
     let finalResult = null;
     while (!stop.signal.aborted) {

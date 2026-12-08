@@ -42,6 +42,7 @@ import {
   Lock,
   Inbox,
   ChevronLeft,
+  GraduationCap,
 } from "lucide-react";
 import { tracks, blank, matchesJobSearch } from "./data";
 import StudentApp from "./student/StudentApp";
@@ -279,7 +280,9 @@ function App() {
     [contactFilter, setContactFilter] = useState("all"),
     [contactQuery, setContactQuery] = useState(""),
     [leadTrack, setLeadTrack] = useState(""),
-    [leadChecks, setLeadChecks] = useState({});
+    [leadChecks, setLeadChecks] = useState({}),
+    [students, setStudents] = useState(null),
+    [studentQuery, setStudentQuery] = useState("");
   const runLock = useRef(false),
     mounted = useRef(true),
     toastTimer = useRef();
@@ -288,6 +291,10 @@ function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(""), 6500);
   };
+  useEffect(() => {
+    if (page !== "students" || live.user?.role !== "staff") return;
+    api("/students").then(setStudents, (e) => tell(e.message));
+  }, [page, live.user?.role]);
   useEffect(() => {
     setLeadTrack(selected?.track || "");
     setLeadChecks({});
@@ -673,6 +680,10 @@ function App() {
             "Trust starts with a second look.",
             "Uncertain and experienced roles stay out of the student feed.",
           ],
+          students: [
+            "Everyone who has signed up.",
+            "Name and Google email of each student, newest first.",
+          ],
           connections: [
             "Give your agent the right access.",
             "Connect discovery, official sources and your professional network.",
@@ -838,6 +849,14 @@ function App() {
               <Plug size={19} />
               <span>Connections</span>
             </button>
+            <button
+              className={`nav-item ${page === "students" ? "active" : ""}`}
+              onClick={() => navigate("students")}
+            >
+              <GraduationCap size={19} />
+              <span>Students</span>
+              {students?.students.length > 0 && <small>{students.students.length}</small>}
+            </button>
           </>
         )}
         <div className="sidebar-bottom">
@@ -887,6 +906,7 @@ function App() {
                 {
                   review: "Verification review",
                   connections: "Connections",
+                  students: "Students",
                 }[page]}
             </b>
           </div>
@@ -1577,6 +1597,93 @@ function App() {
                       setReviewQuery("");
                     }}
                   />
+                )}
+              </>
+            );
+          })()}
+          {isStaff && page === "students" && (() => {
+            const all = students?.students || [];
+            const q = studentQuery.trim().toLowerCase();
+            const shown = q ? all.filter((s) => `${s.name} ${s.email} ${s.college} ${s.city} ${s.track}`
+              .toLowerCase().includes(q)) : all;
+            const weekAgo = Date.now() - 7 * 86400000;
+            function exportStudents() {
+              const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+              const content = [
+                ["Name", "Email", "Joined", "Last visit", "Role", "City", "Degree", "College", "Graduation year", "Jobs tracked", "Applied", "Resume"],
+                ...all.map((s) => [s.name, s.email, new Date(s.joinedAt).toISOString(), new Date(s.lastSeenAt).toISOString(),
+                  s.track, s.city, s.degree, s.college, s.graduationYear, s.tracked, s.applied, s.resume ? "Yes" : "No"]),
+              ].map((row) => row.map(cell).join(",")).join("\n");
+              const a = document.createElement("a");
+              const u = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
+              a.href = u;
+              a.download = "firstrole-students.csv";
+              a.click();
+              URL.revokeObjectURL(u);
+            }
+            return (
+              <>
+                <div className="stats-grid">
+                  <Stat label="Students signed up" value={students ? all.length : "—"} icon={GraduationCap} />
+                  <Stat label="Joined this week" value={students ? all.filter((s) => s.joinedAt >= weekAgo).length : "—"}
+                    icon={Users} />
+                  <Stat label="Visited this week" value={students ? all.filter((s) => s.lastSeenAt >= weekAgo).length : "—"}
+                    icon={Clock} />
+                  <Stat label="Uploaded a resume" value={students ? all.filter((s) => s.resume).length : "—"}
+                    icon={FileSearch} />
+                </div>
+                {students && !students.notices && (
+                  <p className="muted" role="status" style={{ marginBottom: 16 }}>
+                    <Mail size={14} /> New sign-up emails are off. They start once Resend is set up
+                    (RESEND_API_KEY and FIRSTROLE_ALERT_FROM).
+                  </p>
+                )}
+                <div className="search-row" style={{ marginBottom: 16 }}>
+                  <label className="search-input">
+                    <Search size={17} />
+                    <input value={studentQuery} onChange={(e) => setStudentQuery(e.target.value)}
+                      placeholder="Search name, email, college or city" aria-label="Search students" />
+                  </label>
+                  <button className="button secondary" onClick={exportStudents} disabled={!all.length}>
+                    <Download size={16} /> Download CSV
+                  </button>
+                </div>
+                {!students ? (
+                  <p className="muted"><Loader2 size={15} className="spin" /> Loading students…</p>
+                ) : !shown.length ? (
+                  <Empty icon={GraduationCap} title={all.length ? "No student matches that search." : "No students yet."}
+                    text={all.length ? "Try a name, email or college." : "Students appear here the first time they sign in with Google."} />
+                ) : (
+                  <section className="corp-table-wrap">
+                    <table className="corp-table">
+                      <thead>
+                        <tr>
+                          <th>Name</th>
+                          <th>Email</th>
+                          <th>Joined</th>
+                          <th>Last visit</th>
+                          <th>Role · City</th>
+                          <th>Activity</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shown.map((s) => (
+                          <tr key={s.email}>
+                            <td><b>{s.name}</b>{s.college && <div className="muted">{s.college}</div>}</td>
+                            <td><a href={`mailto:${s.email}`}>{s.email}</a></td>
+                            <td>{date(s.joinedAt)}</td>
+                            <td>{date(s.lastSeenAt)}</td>
+                            <td>{[s.track, s.city].filter(Boolean).join(" · ") || <span className="muted">Not set</span>}</td>
+                            <td>
+                              {s.applied > 0 && <span className="badge green">{s.applied} applied</span>}{" "}
+                              {s.resume && <span className="badge neutral">Resume</span>}
+                              {!s.applied && !s.resume && <span className="muted">{s.visits} {s.visits === 1 ? "visit" : "visits"}</span>}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </section>
                 )}
               </>
             );

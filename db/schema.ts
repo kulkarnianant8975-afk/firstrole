@@ -139,3 +139,16 @@ export const resumes = sqliteTable("resumes", {
   uploadedAt: integer("uploaded_at").notNull(),
   data: blob("data").notNull(),
 });
+export const students = sqliteTable(
+  "students",
+  {
+    owner: text("owner").primaryKey(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    firstSeen: integer("first_seen").notNull(),
+    lastSeen: integer("last_seen").notNull(),
+    visits: integer("visits").notNull().default(1),
+    notifiedAt: integer("notified_at"),
+  },
+  (table) => [index("students_first_seen").on(table.firstSeen)],
+);
