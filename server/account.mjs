@@ -5,7 +5,8 @@
 import { POLICY_VERSION } from "./legal.mjs";
 
 // Every table that holds a student's data, keyed by the Google owner id.
-const OWNER_TABLES = ["saved", "referrals", "preferences", "applications", "resumes", "subscriptions", "students"];
+const OWNER_TABLES = ["saved", "referrals", "preferences", "applications", "resumes", "subscriptions", "notifications",
+  "push_subscriptions", "students"];
 
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 const json = (data, init = {}) => Response.json(data, { ...init, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...init.headers } });
@@ -22,7 +23,7 @@ export async function consentFor(db, owner) {
 
 async function exportData(db, owner) {
   const rows = async (sql) => (await db.prepare(sql).bind(owner).all()).results;
-  const student = await db.prepare("SELECT email, name, first_seen, last_seen, visits, accepted_version, accepted_at FROM students WHERE owner=?")
+  const student = await db.prepare("SELECT email, name, first_seen, last_seen, visits, accepted_version, accepted_at, notify FROM students WHERE owner=?")
     .bind(owner).first();
   const profile = await db.prepare("SELECT payload, updated_at FROM preferences WHERE owner=?").bind(owner).first();
   const resume = await db.prepare("SELECT file_name, size, uploaded_at FROM resumes WHERE owner=?").bind(owner).first();
@@ -46,6 +47,11 @@ async function exportData(db, owner) {
       .map((row) => ({ jobId: row.job_id, savedAt: new Date(row.created_at).toISOString() })),
     peopleSearches: (await rows("SELECT created_at, payload FROM referrals WHERE owner=? ORDER BY created_at DESC"))
       .map((row) => ({ at: new Date(row.created_at).toISOString(), ...JSON.parse(row.payload) })),
+    notifications: (await rows("SELECT kind, title, body, link, created_at, read_at FROM notifications WHERE owner=? ORDER BY created_at DESC"))
+      .map((row) => ({ kind: row.kind, title: row.title, body: row.body, link: row.link,
+        at: new Date(row.created_at).toISOString(), read: row.read_at != null })),
+    notificationSettings: student?.notify ? JSON.parse(student.notify) : null,
+    browserNotificationDevices: (await rows("SELECT COUNT(*) AS n FROM push_subscriptions WHERE owner=?"))[0].n,
     subscriptions: (await rows("SELECT status, paid_until, created_at FROM subscriptions WHERE owner=?"))
       .map((row) => ({ status: row.status, paidUntil: row.paid_until ? new Date(row.paid_until).toISOString() : null,
         startedAt: new Date(row.created_at).toISOString() })),

@@ -521,3 +521,67 @@
 .sa-footer a { color: var(--s-muted); text-decoration: none; }
 .sa-footer a:hover { color: var(--s-ink); text-decoration: underline; }
 @media (max-width: 720px) { .sa-footer { padding-bottom: 96px; } }
+
+/* Notifications */
+.sa-bell { position: relative; }
+.sa-bell-btn {
+  position: relative; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 11px; border: 0;
+  background: var(--s-sunk); color: var(--s-ink-2); transition: background 0.2s, color 0.2s;
+}
+.sa-bell-btn:hover, .sa-bell-btn[aria-expanded="true"] { background: var(--s-accent-soft); color: var(--s-accent-ink); }
+.sa-bell-dot {
+  position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  background: var(--s-warn); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center;
+  box-shadow: 0 0 0 2px var(--s-bg);
+}
+.sa-notes-panel {
+  position: absolute; right: 0; top: 48px; width: min(380px, calc(100vw - 32px)); max-height: min(560px, 75dvh);
+  display: flex; flex-direction: column; background: var(--s-surface); border: 1px solid var(--s-line); border-radius: 16px;
+  box-shadow: var(--s-shadow); z-index: 40; overflow: hidden; animation: sa-pop 0.18s var(--s-ease);
+}
+@keyframes sa-pop { from { opacity: 0; transform: translateY(-6px); } }
+.sa-notes-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px 10px; }
+.sa-notes-head b { font-family: "Manrope Variable"; font-size: 15px; }
+.sa-notes-panel ul { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; }
+.sa-notes-panel li button {
+  width: 100%; display: flex; gap: 12px; text-align: left; border: 0; background: none; padding: 10px; border-radius: 12px;
+  transition: background 0.15s;
+}
+.sa-notes-panel li button:hover { background: var(--s-sunk); }
+.sa-notes-panel li button.is-unread { background: #f3f7f4; }
+.sa-notes-panel li button.is-unread .sa-note-text b::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--s-accent); margin-left: 6px; vertical-align: middle;
+}
+.sa-note-icon {
+  width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center;
+  background: var(--s-accent-soft); color: var(--s-accent-ink);
+}
+.sa-note-icon.k-tracked, .sa-note-icon.k-account { background: var(--s-warn-soft); color: var(--s-warn); }
+.sa-note-icon.k-notices { background: #e9e6f3; color: #4b4380; }
+.sa-note-text { display: grid; gap: 2px; min-width: 0; }
+.sa-note-text b { font-size: 14px; font-weight: 600; line-height: 1.35; }
+.sa-note-text span { font-size: 13px; color: var(--s-ink-2); line-height: 1.45; }
+.sa-note-text small { font-size: 12px; color: var(--s-muted); }
+.sa-notes-empty { padding: 8px 18px 18px; margin: 0; font-size: 13.5px; color: var(--s-muted); line-height: 1.55; display: flex; gap: 8px; }
+.sa-notes-foot {
+  border: 0; border-top: 1px solid var(--s-line); background: var(--s-bg); padding: 11px; font-size: 13.5px; font-weight: 600;
+  color: var(--s-accent-ink) !important;
+}
+.sa-notes-foot:hover { background: var(--s-sunk); }
+.sa-notify-list { display: grid; gap: 4px; margin: 14px 0 4px; }
+.sa-notify-row { align-items: flex-start !important; padding: 10px 0; border-bottom: 1px solid var(--s-line); }
+.sa-notify-row:last-child { border-bottom: 0; }
+.sa-notify-row > span { margin-top: 2px; }
+.sa-notify-row div { display: grid; gap: 2px; }
+.sa-notify-row b { font-weight: 600; font-size: 14.5px; }
+.sa-notify-row small { color: var(--s-muted); font-size: 13px; }
+.sa-device {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 14px 16px; border-radius: 14px; background: var(--s-bg); margin-top: 12px;
+}
+.sa-device div { display: grid; gap: 3px; flex: 1 1 240px; }
+.sa-device b { font-size: 14.5px; }
+.sa-device small { color: var(--s-muted); font-size: 13px; line-height: 1.5; }
+@media (max-width: 720px) {
+  .sa-notes-panel { position: fixed; left: 16px; right: 16px; top: 64px; width: auto; }
+}

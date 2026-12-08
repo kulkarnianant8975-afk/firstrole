@@ -71,6 +71,13 @@
       "when": 1796712944320,
       "tag": "0009_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1796714612458,
+      "tag": "0010_notifications",
+      "breakpoints": true
     }
   ]
 }

@@ -18,6 +18,8 @@ import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./
 import { alertsConfigured } from "./job-alerts.mjs";
 import { recordStudent, listStudents, registrationNoticesConfigured } from "./registrations.mjs";
 import { consentFor, handleAccount } from "./account.mjs";
+import { handleNotifications, unreadCount, sendNotice, recentNotices, deliverPush, pushConfigured } from "./notifications.mjs";
+import { POLICY_VERSION } from "./legal.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, cancelRenewing, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
@@ -465,6 +467,8 @@ export async function handleAPI(request, env) {
         });
       }
     }
+    if (!staff && (path.startsWith("/api/notifications") || path.startsWith("/api/push/")))
+      return await handleNotifications(request, env, { db, owner, path });
     if (path === "/api/billing" || path.startsWith("/api/billing/"))
       return await handleBilling(request, env, { owner, path });
     // Students see jobs, saved jobs and contacts only with a paid subscription.
@@ -479,7 +483,15 @@ export async function handleAPI(request, env) {
     const paid = staff || subscription.active || trial;
     if (path === "/api/students" && request.method === "GET") {
       if (!staff) throw err("Staff access is required for this action.", 403);
-      return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env) });
+      return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env),
+        sentNotices: await recentNotices(db), push: pushConfigured(env) });
+    }
+    if (path === "/api/notices" && request.method === "POST") {
+      if (!staff) throw err("Staff access is required for this action.", 403);
+      const result = await sendNotice(db, env, { author: request.headers.get("oai-authenticated-user-email") || owner,
+        body: await request.json(), policyVersion: POLICY_VERSION });
+      await deliverPush(db, env).catch(() => null);
+      return json(result);
     }
     if (path === "/api/applications" || path === "/api/resume" || path.startsWith("/api/resume/")) {
       if (!paid) throw err("An active FirstRole subscription is required.", 402);
@@ -527,6 +539,7 @@ export async function handleAPI(request, env) {
         paywall: true,
         subscription,
         consent,
+        notificationsUnread: await unreadCount(db, owner),
         trust: await trustStats(db),
         jobs: [], review: [], runs: [], saved: [], contacts: [], referrals: [], connections: [],
         user: {
@@ -630,7 +643,7 @@ export async function handleAPI(request, env) {
           status: runs.reduce((latest, run) => !latest || run.updated_at > latest.updated_at ? run : latest, null)?.status || "not-started" },
         canSearch: staff && (!!env.BRAVE_SEARCH_API_KEY || registry(env).length > 0),
         ...(subscription ? { subscription } : {}),
-        ...(consent ? { consent } : {}),
+        ...(consent ? { consent, notificationsUnread: await unreadCount(db, owner) } : {}),
       });
     }
     if ((path === "/api/preferences" || path === "/api/profile") && request.method === "GET") {

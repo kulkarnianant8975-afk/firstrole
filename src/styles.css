@@ -3232,3 +3232,17 @@ footer button {
   background: #f1f5f9;
   color: #475569;
 }
+.notice-form input,
+.notice-form textarea,
+.notice-form select {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: inherit;
+}
+.notice-form textarea { resize: vertical; }
+.notice-form input:focus,
+.notice-form textarea:focus,
+.notice-form select:focus { outline: 2px solid #b9cf9c; outline-offset: 0; }

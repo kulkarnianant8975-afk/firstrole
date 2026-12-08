@@ -151,6 +151,48 @@ export const students = sqliteTable(
     notifiedAt: integer("notified_at"),
     acceptedVersion: text("accepted_version"),
     acceptedAt: integer("accepted_at"),
+    notify: text("notify"),
   },
   (table) => [index("students_first_seen").on(table.firstSeen)],
 );
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    kind: text("kind").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    link: text("link"),
+    createdAt: integer("created_at").notNull(),
+    readAt: integer("read_at"),
+    pushedAt: integer("pushed_at"),
+  },
+  (table) => [
+    index("notifications_owner_created").on(table.owner, table.createdAt),
+    index("notifications_unpushed").on(table.pushedAt, table.createdAt),
+  ],
+);
+export const pushSubscriptions = sqliteTable(
+  "push_subscriptions",
+  {
+    id: text("id").primaryKey(),
+    owner: text("owner").notNull(),
+    endpoint: text("endpoint").notNull(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: integer("created_at").notNull(),
+    lastSentAt: integer("last_sent_at"),
+  },
+  (table) => [index("push_subscriptions_owner").on(table.owner)],
+);
+export const notices = sqliteTable("notices", {
+  id: text("id").primaryKey(),
+  createdAt: integer("created_at").notNull(),
+  author: text("author").notNull(),
+  track: text("track"),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  link: text("link"),
+  recipients: integer("recipients").notNull(),
+});

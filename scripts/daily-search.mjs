@@ -12,6 +12,8 @@ import { findCompanies, checkCompanies } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
 import { sendDailyAlerts } from "../server/job-alerts.mjs";
 import { sendRegistrationNotices } from "../server/registrations.mjs";
+import { notifyNewJobs, notifyClosedSaved, deliverPush, pruneNotifications } from "../server/notifications.mjs";
+import { POLICY_VERSION } from "../server/legal.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -95,6 +97,13 @@ do {
     if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
     const signups = await sendRegistrationNotices(env.DB, env).catch((error) => ({ error: error.message }));
     if (!signups.skipped && signups.sent !== 0) console.log(JSON.stringify({ signups }));
+    const notes = await (async () => ({
+      jobs: await notifyNewJobs(env.DB, env, { policyVersion: POLICY_VERSION }),
+      saved: await notifyClosedSaved(env.DB),
+      push: await deliverPush(env.DB, env),
+      pruned: await pruneNotifications(env.DB),
+    }))().catch((error) => ({ error: error.message }));
+    console.log(JSON.stringify({ notifications: notes }));
 
     let finalResult = null;
     while (!stop.signal.aborted) {

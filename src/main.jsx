@@ -43,6 +43,7 @@ import {
   Inbox,
   ChevronLeft,
   GraduationCap,
+  Megaphone,
 } from "lucide-react";
 import { tracks, blank, matchesJobSearch } from "./data";
 import StudentApp from "./student/StudentApp";
@@ -283,7 +284,9 @@ function App() {
     [leadTrack, setLeadTrack] = useState(""),
     [leadChecks, setLeadChecks] = useState({}),
     [students, setStudents] = useState(null),
-    [studentQuery, setStudentQuery] = useState("");
+    [studentQuery, setStudentQuery] = useState(""),
+    [notice, setNotice] = useState({ title: "", body: "", link: "", track: "" }),
+    [sendingNotice, setSendingNotice] = useState(false);
   const runLock = useRef(false),
     mounted = useRef(true),
     toastTimer = useRef();
@@ -1636,6 +1639,58 @@ function App() {
                   <Stat label="Uploaded a resume" value={students ? all.filter((s) => s.resume).length : "—"}
                     icon={FileSearch} />
                 </div>
+                <section className="settings-panel" style={{ marginBottom: 24 }}>
+                  <div>
+                    <h2><Megaphone size={18} style={{ verticalAlign: "-3px" }} /> Send a notice to students</h2>
+                    <p>
+                      For drives, sessions and deadlines only. It appears under each student's bell
+                      {students?.push ? " and as a phone or browser notification for students who turned those on" : ""}.
+                      Plain text, at most three notices a day. Never ask students for money, passwords or OTPs.
+                    </p>
+                  </div>
+                  <form
+                    className="notice-form"
+                    style={{ display: "grid", gap: 10, maxWidth: 640 }}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!window.confirm(`Send "${notice.title}" to ${notice.track || "all"} students?`)) return;
+                      setSendingNotice(true);
+                      try {
+                        const result = await api("/notices", { ...notice, track: notice.track || null, link: notice.link.trim() || null });
+                        tell(`Notice sent to ${result.recipients} ${result.recipients === 1 ? "student" : "students"}.`);
+                        setNotice({ title: "", body: "", link: "", track: "" });
+                        setStudents(await api("/students"));
+                      } catch (error) {
+                        tell(error.message);
+                      } finally {
+                        setSendingNotice(false);
+                      }
+                    }}
+                  >
+                    <input required minLength={3} maxLength={80} placeholder="Title, e.g. TCS hiring drive on 15 Dec"
+                      value={notice.title} onChange={(e) => setNotice({ ...notice, title: e.target.value })} aria-label="Notice title" />
+                    <textarea required maxLength={280} rows={3} placeholder="What students need to know and do (280 characters)"
+                      value={notice.body} onChange={(e) => setNotice({ ...notice, body: e.target.value })} aria-label="Notice text" />
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                      <input style={{ flex: "1 1 260px" }} type="url" pattern="https://.*" placeholder="Optional link (https://…)"
+                        value={notice.link} onChange={(e) => setNotice({ ...notice, link: e.target.value })} aria-label="Optional link" />
+                      <select value={notice.track} onChange={(e) => setNotice({ ...notice, track: e.target.value })} aria-label="Who gets it">
+                        <option value="">All students</option>
+                        {tracks.map((t) => <option key={t} value={t}>{t} students</option>)}
+                      </select>
+                      <button className="button primary" disabled={sendingNotice}>
+                        {sendingNotice ? <Loader2 size={16} className="spin" /> : <Megaphone size={16} />} Send notice
+                      </button>
+                    </div>
+                  </form>
+                  {students?.sentNotices?.length > 0 && (
+                    <ul className="muted" style={{ margin: "14px 0 0", paddingLeft: 18, fontSize: 13.5 }}>
+                      {students.sentNotices.map((n) => (
+                        <li key={n.createdAt}>{date(n.createdAt)} · <b>{n.title}</b> · {n.track || "all"} · {n.recipients} students · {n.author}</li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
                 {students && !students.notices && (
                   <p className="muted" role="status" style={{ marginBottom: 16 }}>
                     <Mail size={14} /> New sign-up emails are off. They start once Resend is set up

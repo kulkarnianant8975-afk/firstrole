@@ -27,6 +27,10 @@ async function walk(dir, prefix = "") {
                 ? "font/woff"
                 : name.endsWith(".svg")
                   ? "image/svg+xml"
+                  : name.endsWith(".png")
+                    ? "image/png"
+                    : name.endsWith(".webmanifest")
+                      ? "application/manifest+json"
                   : "text/html; charset=utf-8",
       };
     }
@@ -47,7 +51,7 @@ await build({
   platform: "browser",
   outfile: "dist/server/index.js",
   // Server-only packages, loaded on demand by the worker process.
-  external: ["playwright-core", "@anthropic-ai/sdk"],
+  external: ["playwright-core", "@anthropic-ai/sdk", "web-push"],
   minify: true,
 });
 try {

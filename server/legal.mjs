@@ -4,7 +4,7 @@
 // Operator details come from env so the institute can correct them without a
 // code change.
 
-export const POLICY_VERSION = "2026-12-08";
+export const POLICY_VERSION = "2026-12-08.2";
 export const BACKUP_DAYS = 30;
 const UPDATED = "8 December 2026";
 
@@ -35,6 +35,8 @@ responsible for it. Contact: <a href="mailto:${escape(o.email)}">${escape(o.emai
   <li><b>What you add:</b> your profile (role, city, education, college, graduation year, skills, project links), your resume
     PDF if you upload one, jobs you save or track, and notes you write in the tracker.</li>
   <li><b>Activity:</b> when you first and last signed in, how many times you visited, and when you accepted this policy.</li>
+  <li><b>Notifications:</b> the notes we show you in FirstRole and which kinds you turned off. If you turn on browser
+    notifications, also the push address your browser gives us for that device.</li>
   <li><b>Payments:</b> your subscription status and paid-until date. Card, UPI and bank details go only to Razorpay; we never see them.</li>
   <li><b>Security logs:</b> our hosting may record your IP address and browser type to keep the service safe.</li>
 </ul>
@@ -50,13 +52,23 @@ responsible for it. Contact: <a href="mailto:${escape(o.email)}">${escape(o.emai
 </ul>
 <p>We use your data only for these purposes, and only with your consent, which you give by accepting this policy.</p>
 
+<h2>Notifications</h2>
+<p>We only notify you about four things: new jobs that match your profile (at most once a day), a job you saved that is no
+longer listed, notices from the placement team, and problems with a payment. You can turn off each kind except payment problems
+in your profile. Notifications are deleted after 30 days.</p>
+<p>Browser notifications are off until you turn them on for a device. They are encrypted from our server to your browser, so the push
+service that delivers them (Google, Apple, Mozilla or Microsoft, depending on your browser) cannot read them. They contain only a
+title, one line and a link into FirstRole, never your name, email or profile. We send none between 9 pm and 8 am, and at most three a day.
+FirstRole never asks for passwords, OTPs or payment details in a notification.</p>
+
 <h2>Who can see it</h2>
 <ul>
   <li><b>You.</b> Only you can download your resume.</li>
   <li><b>Placement staff at ${escape(o.name)}:</b> they see your name, email, profile, when you signed in, and how many jobs you
     applied to. They use this only to help with placements.</li>
   <li><b>Service providers that work for us:</b> Google (sign-in), Hostinger (the server that stores the data), Resend
-    (sends emails, only when email is turned on) and Razorpay (payments). They may use your data only to provide their service to us.</li>
+    (sends emails, only when email is turned on), Razorpay (payments), and your browser's push service (only if you turn on
+    browser notifications). They may use your data only to provide their service to us.</li>
 </ul>
 <p>We never sell your data and never show you ads. Employers do not see your profile: you apply to them yourself, on their own website.
 The AI tools we use read public job pages, never your personal data.</p>

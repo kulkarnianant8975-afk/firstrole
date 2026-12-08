@@ -74,6 +74,15 @@ job deletes pre-deploy database copies after 30 days, so deleted data leaves
 backups within the time the Privacy Policy states. Policy pages: /privacy, /terms,
 /refunds, /contact; operator details come from the `FIRSTROLE_OPERATOR_*` settings.
 
+Students get notifications for only four things: new matching jobs (one note a
+day), a saved job that left the feed, placement-team notices (staff send them
+from Students, at most three a day) and payment problems. They show under the
+bell in the app and are deleted after 30 days. With `VAPID_*` keys set, a student
+can turn on browser notifications per device: Web Push, encrypted end to end,
+sent only to known push services, never 21:00–08:00 India time, at most three a
+day, carrying a title, one line and an in-app link. Signing out or deleting the
+account removes the device.
+
 ## Student subscription (Razorpay)
 
 Students need an active ₹99/month subscription to see jobs, saved jobs and company

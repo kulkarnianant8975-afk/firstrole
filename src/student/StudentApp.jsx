@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, MapPin, Bookmark, BookmarkCheck, ArrowUpRight, X, ShieldCheck, Quote, Briefcase,
   KanbanSquare, UserRound, Sparkles, SlidersHorizontal, Users, FileText, Upload, Trash2,
-  Download, Plus, LogOut, ChevronDown, Clock, Check, Loader2, LockKeyhole,
+  Download, Plus, LogOut, ChevronDown, Clock, Check, Loader2, LockKeyhole, Bell, BellRing, Megaphone, CreditCard,
 } from "lucide-react";
 import { matchesJobSearch } from "../data";
 import {
   STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, experienceLabel,
   isRemote, matchesProfile, skillMatch, fitScore, profileCompleteness,
 } from "./shared";
+import { pushSupport, deviceSubscription, enablePush, disablePush } from "./push";
 import "./student.css";
 
 const PAGES = [
@@ -622,6 +623,187 @@ function ProfilePage({ live, api, refresh, tell }) {
   );
 }
 
+const KIND_ICON = { jobs: Briefcase, tracked: Bookmark, notices: Megaphone, account: CreditCard };
+
+function NotificationBell({ live, api, refresh, go }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState(null);
+  const box = useRef(null);
+  const unread = data ? data.unread : live.notificationsUnread || 0;
+
+  async function load() {
+    try {
+      setData(await api("/notifications"));
+    } catch {
+      setData({ items: [], unread: 0 });
+    }
+  }
+  useEffect(() => {
+    if (!open) return undefined;
+    load();
+    const close = (e) => {
+      if (e.key === "Escape" || (e.type === "mousedown" && !box.current?.contains(e.target))) setOpen(false);
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("mousedown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("mousedown", close);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open) setData(null);
+  }, [live.notificationsUnread]);
+
+  async function openItem(item) {
+    if (!item.read) await api("/notifications/read", { id: item.id }).catch(() => null);
+    setOpen(false);
+    refresh();
+    if (item.link?.startsWith("#")) go(item.link.slice(1));
+    else if (item.link) window.open(item.link, "_blank", "noopener,noreferrer");
+  }
+  async function readAll() {
+    await api("/notifications/read", { all: true }).catch(() => null);
+    await load();
+    refresh();
+  }
+  return (
+    <div className="sa-bell" ref={box}>
+      <button className="sa-bell-btn" aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
+        aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Bell {...ICON} />
+        {unread > 0 && <span className="sa-bell-dot">{unread > 9 ? "9+" : unread}</span>}
+      </button>
+      {open && (
+        <div className="sa-notes-panel" role="dialog" aria-label="Notifications">
+          <div className="sa-notes-head">
+            <b>Notifications</b>
+            {data?.unread > 0 && <button className="sa-link" onClick={readAll}><Check size={14} /> Mark all read</button>}
+          </div>
+          {!data ? (
+            <p className="sa-notes-empty"><Loader2 size={16} className="sa-spin" /> Loading…</p>
+          ) : !data.items.length ? (
+            <p className="sa-notes-empty">
+              Nothing yet. You will hear from us only about new matching jobs, saved jobs that close, placement notices and payment problems.
+            </p>
+          ) : (
+            <ul>
+              {data.items.map((item) => {
+                const Icon = KIND_ICON[item.kind] || Bell;
+                return (
+                  <li key={item.id}>
+                    <button className={item.read ? "" : "is-unread"} onClick={() => openItem(item)}>
+                      <span className={`sa-note-icon k-${item.kind}`}><Icon size={16} strokeWidth={1.75} /></span>
+                      <span className="sa-note-text">
+                        <b>{item.title}</b>
+                        {item.body && <span>{item.body}</span>}
+                        <small>{ago(item.createdAt)}{item.link && !item.link.startsWith("#") ? ` · opens ${hostOf(item.link)}` : ""}</small>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <button className="sa-notes-foot" onClick={() => { setOpen(false); go("profile"); setTimeout(() =>
+            document.getElementById("notify-title")?.scrollIntoView({ behavior: "smooth", block: "start" }), 600); }}>
+            Notification settings
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NotificationSettings({ api, tell }) {
+  const [data, setData] = useState(null);
+  const [device, setDevice] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const support = pushSupport();
+  useEffect(() => {
+    api("/notifications").then(setData, () => setData(null));
+    deviceSubscription().then((sub) => setDevice(Boolean(sub)), () => setDevice(false));
+  }, []);
+
+  async function toggle(kind, value) {
+    try {
+      const result = await api("/notifications/settings", { [kind]: value });
+      setData({ ...data, settings: result.settings });
+    } catch (error) {
+      tell(error.message);
+    }
+  }
+  async function togglePush() {
+    setBusy(true);
+    try {
+      if (device) {
+        await disablePush(api);
+        setDevice(false);
+        tell("Browser notifications are off on this device.");
+      } else {
+        await enablePush(data.push.publicKey, api);
+        setDevice(true);
+        tell("Browser notifications are on for this device.");
+      }
+    } catch (error) {
+      tell(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!data) return null;
+  const rows = [
+    ["jobs", "New jobs that match my profile", "One note a day at most, after 8 am."],
+    ["tracked", "A job I saved is no longer listed", "So you don't spend time on a job that has closed."],
+    ["notices", "Notices from the placement team", "Drives, sessions and deadlines. At most three a day."],
+  ];
+  return (
+    <section className="sa-card sa-privacy" aria-labelledby="notify-title">
+      <h2 id="notify-title"><BellRing {...ICON} /> Notifications</h2>
+      <p className="sa-note">We only tell you about things you need to act on.</p>
+      <div className="sa-notify-list">
+        {rows.map(([kind, label, hint]) => (
+          <label className="sa-switch sa-notify-row" key={kind}>
+            <input type="checkbox" checked={data.settings[kind]} onChange={(e) => toggle(kind, e.target.checked)} />
+            <span />
+            <div><b>{label}</b><small>{hint}</small></div>
+          </label>
+        ))}
+        <label className="sa-switch sa-notify-row">
+          <input type="checkbox" checked disabled />
+          <span />
+          <div><b>Payment problems</b><small>Always on, so you don't lose access by surprise.</small></div>
+        </label>
+      </div>
+      <div className="sa-device">
+        <div>
+          <b>Browser notifications on this device</b>
+          <small>
+            {!data.push.available
+              ? "Coming soon. Until then, notes appear under the bell at the top."
+              : support === "ios-install"
+                ? "On iPhone, first add FirstRole to your Home Screen (Share → Add to Home Screen), open it from there, then turn this on."
+                : support === "unsupported"
+                  ? "This browser cannot show notifications. Notes still appear under the bell."
+                  : device
+                    ? "On. Never between 9 pm and 8 am, at most three a day."
+                    : "Off. Turn on to get notes even when FirstRole is closed."}
+          </small>
+        </div>
+        {data.push.available && support === "supported" && device !== null && (
+          <button type="button" className={`sa-btn ${device ? "" : "sa-btn-primary"}`} disabled={busy} onClick={togglePush}>
+            {busy && <Loader2 size={15} className="sa-spin" />} {device ? "Turn off" : "Turn on"}
+          </button>
+        )}
+      </div>
+      <p className="sa-note">
+        Notifications carry only a title and one line, never your name or email, and are deleted after 30 days.
+        FirstRole will never ask for a password, OTP or payment details in a notification.
+      </p>
+    </section>
+  );
+}
+
 function PrivacyCard({ live, api, tell, signOut }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
@@ -632,6 +814,7 @@ function PrivacyCard({ live, api, tell, signOut }) {
     setBusy(true);
     try {
       await api("/account/delete", { confirm: typed.trim() });
+      await deviceSubscription().then((sub) => sub?.unsubscribe()).catch(() => null);
       await signOut();
     } catch (error) {
       tell(error.message);
@@ -694,6 +877,11 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
     toastTimer.current = setTimeout(() => setToast(""), 4500);
   };
   useEffect(() => () => clearTimeout(toastTimer.current), []);
+  // A shared computer should stop getting this student's notifications once they sign out.
+  async function leave() {
+    await disablePush(api).catch(() => null);
+    await signOut();
+  }
   const prefs = live.preferences || {};
   const applications = live.applications || [];
   const stageOf = Object.fromEntries(applications.map((a) => [a.jobId, a.stage]));
@@ -729,13 +917,14 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
           </nav>
           <div className="sa-account">
             {live.subscription?.trial && <span className="sa-flag">Free trial</span>}
+            <NotificationBell live={live} api={api} refresh={refresh} go={go} />
             <button className="sa-avatar" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               {(live.user?.name || "S").slice(0, 1).toUpperCase()}
             </button>
             {menu && (
               <div className="sa-menu" role="menu" onMouseLeave={() => setMenu(false)}>
                 <span>{live.user?.email}</span>
-                <button role="menuitem" onClick={signOut}><LogOut size={15} strokeWidth={1.75} /> Sign out</button>
+                <button role="menuitem" onClick={leave}><LogOut size={15} strokeWidth={1.75} /> Sign out</button>
               </div>
             )}
           </div>
@@ -772,6 +961,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
         {page === "profile" && (
           <>
             <ProfilePage live={live} api={api} refresh={refresh} tell={tell} />
+            <NotificationSettings api={api} tell={tell} />
             <PrivacyCard live={live} api={api} tell={tell} signOut={signOut} />
           </>
         )}

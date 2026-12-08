@@ -1,10 +1,13 @@
 // Razorpay Subscriptions for the student plan. Access is granted only from
 // Razorpay-signed data: the checkout signature for the first payment and signed
 // webhooks for renewals. Cancelling stops renewals; paid time is kept.
+import { notifyPaymentProblem } from "./notifications.mjs";
+
 const RAZORPAY_API = "https://api.razorpay.com/v1";
 const FIRST_PERIOD_MS = 31 * 24 * 60 * 60 * 1000;
 const BILLING_CYCLES = 60;
 const RENEWING = ["authenticated", "active", "pending"];
+const PAYMENT_PROBLEM = ["pending", "halted"];
 const SUBSCRIPTION_ID = /^sub_[A-Za-z0-9]{6,40}$/;
 const PAYMENT_ID = /^pay_[A-Za-z0-9]{6,40}$/;
 
@@ -114,6 +117,8 @@ async function applySubscription(db, entity, { owner, firstPayment = false } = {
       .prepare("INSERT INTO subscriptions (id,owner,status,paid_until,created_at,updated_at,payload) VALUES (?,?,?,?,?,?,?)")
       .bind(entity.id, ownerId, status, paidUntil, now, now, payload)
       .run();
+  // Razorpay retries a failed charge ("pending") and then gives up ("halted").
+  if (PAYMENT_PROBLEM.includes(status) && !PAYMENT_PROBLEM.includes(row?.status)) await notifyPaymentProblem(db, ownerId, now);
   return true;
 }
 
