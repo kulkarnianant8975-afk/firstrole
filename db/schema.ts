@@ -196,3 +196,17 @@ export const notices = sqliteTable("notices", {
   link: text("link"),
   recipients: integer("recipients").notNull(),
 });
+// One row per step of each worker cycle (email intake, research, careers pages…),
+// so staff can see what the agent did without reading server logs.
+export const agentLog = sqliteTable(
+  "agent_log",
+  {
+    id: integer("id").primaryKey(),
+    createdAt: integer("created_at").notNull(),
+    // Start time of the hourly cycle this step belongs to.
+    cycle: integer("cycle").notNull(),
+    step: text("step").notNull(),
+    payload: text("payload").notNull(),
+  },
+  (table) => [index("agent_log_created").on(table.createdAt)],
+);

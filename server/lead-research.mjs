@@ -265,8 +265,19 @@ function groupKey(lead) {
     : lead.discoveryUrl;
 }
 
-export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now() } = {}) {
-  if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
+// Titles that say outright the role is for freshers. The daily search budget is far
+// smaller than the number of leads, so these are checked first.
+const fresherTitle = /\b(?:fresher|freshers|graduate|grad|trainee|intern|internship|entry[\s-]?level|junior|jr\.?|apprentice|campus|0\s*-\s*[12]\s*(?:years?|yrs?))\b/i;
+
+function priority(group) {
+  const [{ lead }] = group;
+  return (fresherTitle.test(lead.title) ? 4 : 0) + (seniorTitle.test(lead.title) ? -4 : 0) +
+    (knownCompany(lead.company) ? 1 : 0) + Math.min(group.length - 1, 3);
+}
+
+// Leads waiting for the agent, in the order it will check them: fresher titles
+// first, then jobs seen in several alerts, newest first within each.
+export async function researchQueue(db, now = Date.now()) {
   const rows = (await db.prepare(`SELECT * FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
     AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`).bind().all()).results;
   const groups = new Map();
@@ -280,7 +291,15 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ row, lead });
   }
-  const queue = [...groups.values()].slice(0, maxGroups);
+  return [...groups.values()]
+    .map((group, order) => ({ group, order, score: priority(group) }))
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .map(({ group }) => group);
+}
+
+export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now() } = {}) {
+  if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
+  const queue = (await researchQueue(db, now)).slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
     errors: 0, searches: 0, aiReads: 0, freeReads: 0, deferred: 0 };
   let budgetUsed = false;

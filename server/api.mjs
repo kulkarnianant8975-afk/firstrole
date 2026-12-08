@@ -20,6 +20,7 @@ import { recordStudent, listStudents, registrationNoticesConfigured } from "./re
 import { consentFor, handleAccount } from "./account.mjs";
 import { handleNotifications, unreadCount, sendNotice, recentNotices, deliverPush, pushConfigured } from "./notifications.mjs";
 import { POLICY_VERSION } from "./legal.mjs";
+import { agentReport } from "./agent-report.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
 import { billingConfigured, cancelRenewing, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
@@ -485,6 +486,10 @@ export async function handleAPI(request, env) {
       if (!staff) throw err("Staff access is required for this action.", 403);
       return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env),
         sentNotices: await recentNotices(db), push: pushConfigured(env) });
+    }
+    if (path === "/api/agent" && request.method === "GET") {
+      if (!staff) throw err("Staff access is required for this action.", 403);
+      return json(await agentReport(db, env));
     }
     if (path === "/api/notices" && request.method === "POST") {
       if (!staff) throw err("Staff access is required for this action.", 403);

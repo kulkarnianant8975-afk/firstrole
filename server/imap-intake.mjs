@@ -199,15 +199,17 @@ export async function pollImapAlerts(db, companies, env = {}) {
     const rawMessages = extractLiteralMessages(fetchRes);
     const parsed = rawMessages.map(({ uid, raw }) => parseRawEmail(raw, `imap:${uid}`));
     const { leads, ignoredMessages } = extractJobAlerts(parsed);
-    let collected = 0;
+    let collected = 0, excluded = 0, held = 0;
     for (let i = 0; i < leads.length; i += 100) {
       const batch = leads.slice(i, i + 100);
       const res = await collectLeads(db, companies, batch);
       collected += res.counts.collected;
+      excluded += res.counts.excluded;
+      held += res.counts.held;
     }
     await client.cmd(`UID STORE ${uids.join(",")} +FLAGS.SILENT (\\Seen)`).catch(() => {});
     await client.cmd("LOGOUT").catch(() => {});
-    return { skipped: false, messages: parsed.length, ignoredMessages, leads: leads.length, collected };
+    return { skipped: false, messages: parsed.length, ignoredMessages, leads: leads.length, collected, excluded, held };
   } finally {
     socket.destroy();
   }

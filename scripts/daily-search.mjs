@@ -14,6 +14,7 @@ import { sendDailyAlerts } from "../server/job-alerts.mjs";
 import { sendRegistrationNotices } from "../server/registrations.mjs";
 import { notifyNewJobs, notifyClosedSaved, deliverPush, pruneNotifications } from "../server/notifications.mjs";
 import { POLICY_VERSION } from "../server/legal.mjs";
+import { logAgentStep, pruneAgentLog } from "../server/agent-report.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -53,26 +54,32 @@ async function notifyStaffIfEligible(runResult) {
 // Each advance commits one durable step. The worker wakes on the next hour or sooner
 // when a source retry becomes due. Employer discovery windows remain four hours.
 do {
+  // Each step's result is also stored so staff see it under Agent activity.
+  const cycle = Date.now();
+  const record = (step, result) =>
+    logAgentStep(env.DB, { cycle, step, result }).catch((error) => console.error("Agent log error:", error.message));
   try {
     const imapResult = await pollImapAlerts(env.DB, registry(env), env).catch((error) => ({
       error: error.message,
     }));
     if (!imapResult.skipped) console.log(JSON.stringify({ imap: imapResult }));
+    await record("imap", imapResult);
 
     const sheetResult = await syncSheetSources(env.DB, env).catch((error) => ({
       error: error.message,
     }));
     if (!sheetResult.skipped) console.log(JSON.stringify({ sheet: sheetResult }));
+    await record("sheet", sheetResult);
 
     if (env.FIRSTROLE_PUBLIC_FEEDS !== "0") {
       try {
         const feedLeads = await fetchPublicFeedLeads();
-        if (feedLeads.length) {
-          const feedResult = await collectLeads(env.DB, registry(env), feedLeads);
-          console.log(JSON.stringify({ publicFeeds: feedResult.counts }));
-        }
+        const feedCounts = feedLeads.length ? (await collectLeads(env.DB, registry(env), feedLeads)).counts : {};
+        if (feedLeads.length) console.log(JSON.stringify({ publicFeeds: feedCounts }));
+        await record("feeds", { leads: feedLeads.length, ...feedCounts });
       } catch (error) {
         console.error("Public feeds error:", error.message);
+        await record("feeds", { error: error.message });
       }
     }
 
@@ -83,6 +90,7 @@ do {
     // Look up leads that carry only a title and company; the daily search budget limits it.
     const research = await researchLeads(env.DB, env).catch((error) => ({ error: error.message }));
     if (!research.skipped) console.log(JSON.stringify({ research }));
+    await record("research", research);
 
     // Read the careers pages of companies that are due this week.
     const companies = await findCompanies(env.DB, env)
@@ -92,6 +100,7 @@ do {
       .catch((error) => ({ error: error.message }))
       .finally(closeBrowser);
     console.log(JSON.stringify({ companies }));
+    await record("companies", companies);
 
     const alerts = await sendDailyAlerts(env.DB, env).catch((error) => ({ error: error.message }));
     if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
@@ -102,6 +111,7 @@ do {
       saved: await notifyClosedSaved(env.DB),
       push: await deliverPush(env.DB, env),
       pruned: await pruneNotifications(env.DB),
+      agentLog: await pruneAgentLog(env.DB),
     }))().catch((error) => ({ error: error.message }));
     console.log(JSON.stringify({ notifications: notes }));
 
@@ -127,8 +137,11 @@ do {
     if (finalResult && finalResult.step > 0) {
       await notifyStaffIfEligible(finalResult);
     }
+    await record("scan", finalResult ? { status: finalResult.status, step: finalResult.step, total: finalResult.total }
+      : { status: "waiting" });
   } catch (error) {
     console.error(error.message);
+    await record("cycle", { error: error.message });
     if (!continuous) process.exitCode = 1;
   }
   if (continuous && !stop.signal.aborted) {

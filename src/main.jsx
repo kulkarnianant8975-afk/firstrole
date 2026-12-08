@@ -49,6 +49,7 @@ import { tracks, blank, matchesJobSearch } from "./data";
 import StudentApp from "./student/StudentApp";
 import LoginPage from "./student/LoginPage";
 import ConsentPage from "./student/ConsentPage";
+import AgentReport from "./AgentReport";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
@@ -2220,6 +2221,8 @@ function App() {
           )}
           {isStaff && page === "runs" && (
             <>
+              <AgentReport api={api} />
+              <h2 className="ar-heading">Hourly job scan details</h2>
               <div className="notice">
                 <Radio size={19} />
                 <div>
