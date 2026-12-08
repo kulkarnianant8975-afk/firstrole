@@ -52,7 +52,7 @@ test("companies come from the sheet and searches; careers pages are read weekly 
     return new Response("not found", { status: 404 });
   });
   const env = { BRAVE_SEARCH_API_KEY: "test", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", FIRSTROLE_COMPANY_SEARCHES_PER_DAY: "1" };
-  const found = await findCompanies(d, env);
+  const found = await findCompanies(d, env, { employers: [] });
   assert.deepEqual(found, { added: 2, searches: 1 });
   const names = d.sql.prepare("SELECT website FROM companies ORDER BY website").all().map((r) => r.website);
   assert.deepEqual(names, ["https://closed.example/", "https://punesoft.example/"]);
@@ -113,4 +113,15 @@ test("job boards, lists and colleges are not taken for employers", async () => {
   for (const [name, site] of [["PhonePe", "https://www.phonepe.com/"], ["UST", "https://www.ust.com/"],
     ["Syncfusion", "https://www.syncfusion.com/"], ["W3villa Technologies", "https://www.w3villa.com/"]])
     assert.equal(looksLikeEmployer(name, site), true, site);
+});
+
+test("sitemap employers are added once, free, and keep their sitemap address", async () => {
+  const d = db();
+  const employers = [{ company: "Citi", website: "https://jobs.citi.com/", sitemap: "https://jobs.citi.com/sitemap.xml" }];
+  assert.equal((await findCompanies(d, {}, { employers })).added, 1);
+  assert.equal((await findCompanies(d, {}, { employers })).added, 0);
+  const row = d.sql.prepare("SELECT name, source, payload FROM companies").get();
+  assert.equal(row.name, "Citi");
+  assert.equal(row.source, "sitemap");
+  assert.equal(JSON.parse(row.payload).sitemap, "https://jobs.citi.com/sitemap.xml");
 });

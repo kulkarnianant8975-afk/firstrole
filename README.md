@@ -166,6 +166,14 @@ SmartRecruiters board (its free feed), JobPosting data on the page or the job pa
 it links to, and AI reading. Jobs on the employer's own pages go through the same
 rules as every other official job; ones asking for experience are blocked.
 
+Large employers listed in `config/sitemap-employers.json` (Citi for now) publish
+every vacancy in a public sitemap. For those, the worker reads the sitemap, keeps
+job pages whose address names an India city and an IT title that is not senior,
+and opens up to `FIRSTROLE_SITEMAP_PAGES_PER_RUN` (default 30) new ones an hour,
+remembering which it has read. No paid search is used. Add an employer only after
+checking that its robots.txt allows the sitemap and the job pages, and that the
+job pages carry JobPosting data.
+
 ## How pages are read
 
 - `robots.txt` is honoured for every page and every redirect, under the name

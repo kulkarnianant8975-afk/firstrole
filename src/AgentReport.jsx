@@ -63,8 +63,9 @@ function cycleLines(steps) {
   if (c?.error) lines.push(["error", `Careers pages: failed (${c.error})`]);
   else if (c)
     lines.push(["ok", c.checked
-      ? `Careers pages: ${plural(c.checked, "company", "companies")} read, ${plural(c.jobs, "job")} found, ${c.published} published` +
-        (c.blocked ? `, ${c.blocked} blocked` : "")
+      ? `Careers pages: ${plural(c.checked, "company", "companies")} read` +
+        (c.pagesRead ? ` (${plural(c.pagesRead, "job page")})` : "") +
+        `, ${plural(c.jobs, "job")} found, ${c.published} published` + (c.blocked ? `, ${c.blocked} rejected` : "")
       : `Careers pages: none due this hour${c.found?.added ? ` · ${c.found.added} new companies added` : ""}`]);
   const scan = steps.scan;
   if (scan && scan.status !== "waiting")

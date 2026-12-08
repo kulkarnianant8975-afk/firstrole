@@ -17,6 +17,10 @@ export function plain(html = "") {
     .replace(/&gt;/g, ">")
     .replace(/&quot;|&#34;/g, '"')
     .replace(/&#39;|&apos;/g, "'")
+    // Numeric codes such as "5&#43; years" (5+ years) must read as the character.
+    .replace(/&#(\d{1,7});/g, (code, n) => (n > 0 && n <= 0x10ffff ? String.fromCodePoint(Number(n)) : code))
+    .replace(/&#x([0-9a-f]{1,6});/gi, (code, n) => (parseInt(n, 16) > 0 && parseInt(n, 16) <= 0x10ffff
+      ? String.fromCodePoint(parseInt(n, 16)) : code))
     .replace(/\s+/g, " ")
     .trim();
 }

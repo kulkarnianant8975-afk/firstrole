@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
-import { companyTokens, isEmployerPage, titlesMatch, researchLeads } from "../server/lead-research.mjs";
+import { companyTokens, isEmployerPage, titlesMatch, researchLeads, judgePosting } from "../server/lead-research.mjs";
 import { collectLeads } from "../server/collection.mjs";
 import { visible } from "../server/policy.mjs";
 
@@ -212,4 +212,12 @@ test("leads older than two weeks are not researched", async (t) => {
   const searches = web(t, [], {});
   const counts = await researchLeads(d, env);
   assert.deepEqual([searches.length, counts.researched], [0, 0]);
+});
+
+test("a year requirement written with an HTML code (5&#43; years) still rejects", () => {
+  const posting = { "@type": "JobPosting", title: "Python ETL Developer",
+    description: "<p>Qualifications:</p><ul><li>5&#43; years of relevant experience</li></ul>" };
+  const verdict = judgePosting(posting, "https://jobs.citi.com/job/chennai/python-etl-developer/287/1", "Citi");
+  assert.equal(verdict.outcome, "rejected");
+  assert.match(verdict.reason, /5\+ years/);
 });

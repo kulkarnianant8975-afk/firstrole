@@ -10,8 +10,11 @@ import { recordSource } from "./collection.mjs";
 import { spendSearch } from "./search-budget.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { judgePosting, officialJob, aiPostings } from "./lead-research.mjs";
+import { sitemapPostings } from "./sitemap-jobs.mjs";
+import sitemapEmployers from "../config/sitemap-employers.json" with { type: "json" };
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const RECHECK = { ok: 7 * DAY, "no-jobs": 7 * DAY, "no-careers": 30 * DAY, blocked: 30 * DAY, error: 3 * DAY };
 const MAX_DETAIL_PAGES = 8;
 const CITIES = ["Pune", "Bengaluru", "Hyderabad", "Chennai", "Noida", "Mumbai", "Ahmedabad", "Indore",
@@ -52,8 +55,19 @@ async function addCompany(db, { name, website, careersUrl = null, source }) {
 }
 
 // Brings sheet contacts in and spends the daily company-search budget on new names.
-export async function findCompanies(db, env, { now = Date.now() } = {}) {
+export async function findCompanies(db, env, { now = Date.now(), employers = sitemapEmployers } = {}) {
   let added = 0, searches = 0;
+  // Employers that list every job in a public sitemap; reading it costs nothing.
+  for (const employer of employers) {
+    if (!validHTTPS(employer.website) || !validHTTPS(employer.sitemap)) continue;
+    const origin = new URL(employer.website).origin + "/";
+    const result = await db.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+      VALUES (?,?,?,?,'sitemap','new',0,0,?)
+      ON CONFLICT(id) DO UPDATE SET payload=json_set(companies.payload,'$.sitemap',json_extract(excluded.payload,'$.sitemap'))
+      WHERE json_extract(companies.payload,'$.sitemap') IS NOT json_extract(excluded.payload,'$.sitemap')`)
+      .bind(await companyId(origin), employer.company, origin, employer.website, JSON.stringify({ sitemap: employer.sitemap })).run();
+    if (result.meta.changes) added++;
+  }
   for (const row of (await db.prepare("SELECT payload FROM contacts").bind().all()).results) {
     const contact = JSON.parse(row.payload);
     if (!validHTTPS(contact.careerUrl)) continue;
@@ -120,6 +134,20 @@ function detailLinks(html, base) {
 // Reads one company's careers page and the job pages it links to. Returns the
 // in-track postings found, each with the page it came from.
 async function readCareers(company, env, spend) {
+  const saved = JSON.parse(company.payload || "{}");
+  if (saved.sitemap) {
+    const read = await sitemapPostings(saved.sitemap, { seen: saved.seen,
+      limit: Number(env.FIRSTROLE_SITEMAP_PAGES_PER_RUN) || 30 });
+    const postings = read.found.filter(({ posting }) => roleFor(posting.title, plain(posting.description || "")));
+    return {
+      status: read.blocked ? "blocked" : postings.length ? "ok" : "no-jobs",
+      careersUrl: company.careers_url, postings, pagesRead: read.pagesRead,
+      keep: { sitemap: saved.sitemap, seen: read.seen },
+      // Come back next hour while unread job pages remain, otherwise tomorrow.
+      nextCheckIn: read.blocked ? RECHECK.blocked : read.remaining > 0 ? HOUR : DAY,
+      note: `${read.candidates} India IT jobs in the sitemap; ${read.remaining} not read yet.`,
+    };
+  }
   let careersUrl = company.careers_url;
   if (!careersUrl) {
     const home = await readPublicPage(company.website, env);
@@ -164,7 +192,7 @@ async function readCareers(company, env, spend) {
 export async function checkCompanies(db, env, { limit = 15, now = Date.now() } = {}) {
   const due = (await db.prepare("SELECT * FROM companies WHERE next_check_at<=? ORDER BY next_check_at ASC LIMIT ?")
     .bind(now, limit).all()).results;
-  const counts = { checked: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, errors: 0 };
+  const counts = { checked: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, errors: 0, pagesRead: 0 };
   const spend = async (kind, query) => {
     const ticket = await spendSearch(db, env, kind, query, { now });
     if (ticket.ok) counts.aiReads++;
@@ -178,6 +206,7 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
       result = { status: error instanceof BlockedError ? "blocked" : "error", postings: [], note: error.message };
     }
     counts.checked++;
+    counts.pagesRead += result.pagesRead || 0;
     let jobs = 0;
     // Board jobs carry their own requisition ids; the daily run rechecks the eligible ones.
     for (const job of result.boardJobs || []) {
@@ -219,8 +248,8 @@ export async function checkCompanies(db, env, { limit = 15, now = Date.now() } =
     counts.jobs += jobs;
     if (result.status === "error") counts.errors++;
     await db.prepare("UPDATE companies SET status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,payload=? WHERE id=?")
-      .bind(result.status, result.careersUrl || null, Date.now(), now + RECHECK[result.status],
-        JSON.stringify({ jobs, note: result.note || null }), company.id).run();
+      .bind(result.status, result.careersUrl || null, Date.now(), now + (result.nextCheckIn ?? RECHECK[result.status]),
+        JSON.stringify({ ...result.keep, jobs, note: result.note || null }), company.id).run();
   }
   return counts;
 }
