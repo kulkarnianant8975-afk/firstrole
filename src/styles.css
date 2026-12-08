@@ -3580,6 +3580,33 @@ footer button {
 }
 .ar-note svg { flex-shrink: 0; margin-top: 2px; color: var(--green); }
 
+.ar-tocheck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background: var(--sage);
+}
+.ar-tocheck > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.ar-tocheck b {
+  font-family: "Manrope Variable", sans-serif;
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ar-waiting strong { font-weight: 650; }
+.ar-waiting span { line-height: 1.5; }
+
 /* 4. Daily limits */
 .ar-budgets {
   display: grid;
@@ -3742,4 +3769,47 @@ footer button {
   .ar-cycles > li { grid-template-columns: 1fr; gap: 6px; }
   .ar-waiting li { grid-template-columns: 40px 1fr; gap: 10px; }
   .ar-link { grid-column: 2; justify-self: start; padding: 0; }
+}
+
+/* Kinds of lead inside "Leads to check" */
+.lead-groups {
+  margin: 14px 0 16px;
+}
+.lead-groups > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lead-groups button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  font-size: 13px;
+  color: var(--ink);
+  transition: border-color 0.2s, background 0.2s;
+}
+.lead-groups button:hover { border-color: #bfcea9; }
+.lead-groups button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.lead-groups button[aria-pressed="true"] {
+  background: var(--sage);
+  border-color: var(--green);
+  color: var(--green);
+  font-weight: 600;
+}
+.lead-groups button span {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-weight: 600;
+}
+.lead-groups button[aria-pressed="true"] span { color: var(--green); }
+.lead-groups p {
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  max-width: 80ch;
 }

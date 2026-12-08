@@ -279,6 +279,7 @@ function App() {
     [reviewed, setReviewed] = useState(false),
     [filterOpen, setFilterOpen] = useState(false),
     [reviewFilter, setReviewFilter] = useState("eligible"),
+    [leadGroup, setLeadGroup] = useState("all"),
     [reviewQuery, setReviewQuery] = useState(""),
     [contactFilter, setContactFilter] = useState("all"),
     [contactQuery, setContactQuery] = useState(""),
@@ -422,6 +423,7 @@ function App() {
   }, [!!selected, !!modal]);
   function navigate(next) {
     setPage(next);
+    window.scrollTo(0, 0);
     setMobile(false);
     setSearch("");
     setTrack("All roles");
@@ -1471,6 +1473,19 @@ function App() {
             const leadItems = data.review.filter((j) => j.leadReady).sort((a, b) =>
               (researchOrder[a.research?.outcome] ?? 2) - (researchOrder[b.research?.outcome] ?? 2) ||
               b.checkedAt - a.checkedAt);
+            // The same three groups the Agent activity page counts.
+            const groupOf = (j) => j.research?.outcome === "needs-staff" ? "unsure"
+              : j.research?.outcome === "not-found" ? "noDescription" : "notChecked";
+            const leadGroups = [
+              ["all", "All", leadItems.length, "Every lead from LinkedIn, Naukri and other sites that a person can approve."],
+              ["unsure", "Agent unsure", leadItems.filter((j) => groupOf(j) === "unsure").length,
+                "The agent found the job description but was not sure it is for freshers. Read the note, open the job, then approve or reject. Start here."],
+              ["noDescription", "No description found", leadItems.filter((j) => groupOf(j) === "noDescription").length,
+                "The agent searched but found no full job description. Open the job on LinkedIn or Naukri to decide."],
+              ["notChecked", "Not checked yet", leadItems.filter((j) => groupOf(j) === "notChecked").length,
+                "The agent has not looked at these yet; it checks them as its daily limit allows. You can check them yourself now."],
+            ];
+            const leadPool = leadGroup === "all" ? leadItems : leadItems.filter((j) => groupOf(j) === leadGroup);
             const activeTab =
               reviewFilter === "eligible" && !eligibleItems.length && data.review.length
                 ? leadItems.length ? "leads" : "all"
@@ -1479,7 +1494,7 @@ function App() {
               activeTab === "eligible"
                 ? eligibleItems
                 : activeTab === "leads"
-                  ? leadItems
+                  ? leadPool
                 : activeTab === "review"
                   ? heldItems
                   : activeTab === "rejected"
@@ -1535,6 +1550,18 @@ function App() {
                     />
                   </label>
                 </div>
+                {activeTab === "leads" && (
+                  <div className="lead-groups">
+                    <div role="group" aria-label="Kind of lead">
+                      {leadGroups.map(([id, label, count]) => (
+                        <button key={id} aria-pressed={leadGroup === id} onClick={() => setLeadGroup(id)}>
+                          {label} <span>{count}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p>{leadGroups.find(([id]) => id === leadGroup)[3]}</p>
+                  </div>
+                )}
                 {shown.length ? (
                   <div className="corp-table-wrap">
                     <table className="corp-table">
@@ -2222,7 +2249,11 @@ function App() {
           {isStaff && page === "runs" && (
             <AgentReport
               api={api}
-              onReview={() => navigate("review")}
+              onReview={(group = "unsure") => {
+                setReviewFilter("leads");
+                setLeadGroup(group);
+                navigate("review");
+              }}
               details={
                 <>
                 <div className="notice">

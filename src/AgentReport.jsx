@@ -203,13 +203,34 @@ export default function AgentReport({ api, onReview, details }) {
 
             <section className="ar-panel">
               <h3><span className="ar-num">3</span> Waiting right now</h3>
+              <div className="ar-tocheck">
+                <div>
+                  <b>{queue.toCheck.total}</b>
+                  <span>leads in Verification review, under "Leads to check"</span>
+                </div>
+                {onReview && queue.toCheck.total > 0 && (
+                  <button className="button" onClick={() => onReview("unsure")}>Review them <ArrowRight size={14} /></button>
+                )}
+              </div>
               <ul className="ar-waiting">
-                <li><b>{queue.leads}</b><span>leads waiting for the agent to check them</span></li>
                 <li>
-                  <b>{queue.needsStaff}</b><span>leads that need a person to decide</span>
-                  {queue.needsStaff > 0 && onReview && <button className="ar-link" onClick={onReview}>Review them</button>}
+                  <b>{queue.toCheck.unsure}</b>
+                  <span><strong>Agent unsure.</strong> The agent found the job description but was not sure it is for freshers. Quickest to check.</span>
+                  {queue.toCheck.unsure > 0 && onReview && <button className="ar-link" onClick={() => onReview("unsure")}>Open</button>}
                 </li>
-                <li><b>{queue.notFound}</b><span>leads where the agent found no full job description</span></li>
+                <li>
+                  <b>{queue.toCheck.noDescription}</b>
+                  <span><strong>No description found.</strong> The agent searched but found no full job description.</span>
+                  {queue.toCheck.noDescription > 0 && onReview && <button className="ar-link" onClick={() => onReview("noDescription")}>Open</button>}
+                </li>
+                <li>
+                  <b>{queue.toCheck.notChecked}</b>
+                  <span>
+                    <strong>Not checked yet.</strong> {queue.leads} of these are in the agent's queue and are checked as the daily limit allows.
+                    {queue.toCheck.notChecked > queue.leads ? " The rest are older than 14 days, so the agent skips them." : ""}
+                  </span>
+                  {queue.toCheck.notChecked > 0 && onReview && <button className="ar-link" onClick={() => onReview("notChecked")}>Open</button>}
+                </li>
               </ul>
               {autoPublish && (
                 <p className="ar-note">

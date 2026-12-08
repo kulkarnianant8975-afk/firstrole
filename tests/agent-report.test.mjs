@@ -77,6 +77,7 @@ test("the report counts found, screened, checked and published jobs per India da
   assert.equal(before.published.agent, 1);
   assert.equal(report.totals.published, 1);
   assert.equal(report.queue.needsStaff, 1);
+  assert.deepEqual(report.queue.toCheck, { total: 2, unsure: 1, noDescription: 0, notChecked: 1 });
   // w1 waits; n1 was researched within the retry window; x1 and r1 are rejected.
   assert.equal(report.queue.leads, 1);
   assert.equal(report.budgets.research.today, 1);

@@ -2,7 +2,7 @@
 // every hourly cycle in agent_log; this report joins that with the jobs, sources,
 // decisions and search ledger to answer: is the agent running, how many jobs did
 // it find and check, how many reached students, and what is holding it back.
-import { visible } from "./policy.mjs";
+import { visible, leadExclusion, validHTTPS } from "./policy.mjs";
 import { indiaDayStart, searchUsage } from "./search-budget.mjs";
 import { researchQueue } from "./lead-research.mjs";
 
@@ -11,6 +11,12 @@ const DAY = 24 * HOUR;
 const IST = 330 * 60 * 1000;
 const KEEP_DAYS = 30;
 const DAILY_OWNER = "__firstrole_daily__";
+
+// Which part of "Leads to check" a lead belongs to; Verification review uses the same rule.
+export function leadGroup(lead) {
+  const outcome = lead.research?.outcome;
+  return outcome === "needs-staff" ? "unsure" : outcome === "not-found" ? "noDescription" : "notChecked";
+}
 
 const dayKey = (time) => new Date(time + IST).toISOString().slice(0, 10);
 const when = (time) => new Date(time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
@@ -155,10 +161,14 @@ function problems({ health, budgets, queue, scan, latest, env }) {
         `${queue.leads} leads are waiting, which is about ${days} ${days === 1 ? "day" : "days"} of work. Leads older than 14 days are dropped.`,
       fix: "Buy a paid Brave Search plan, then raise FIRSTROLE_RESEARCH_SEARCHES_PER_DAY." });
   }
-  if (queue.needsStaff > 0)
-    list.push({ level: "warn", review: true, title: `${queue.needsStaff} ${queue.needsStaff === 1 ? "lead needs" : "leads need"} a person`,
-      text: "The agent found these jobs but could not be sure they are for freshers.",
-      fix: "Open Verification review, then \"Leads to check\", and approve or reject each one." });
+  if (queue.toCheck.total > 0) {
+    const { total, unsure, noDescription, notChecked } = queue.toCheck;
+    list.push({ level: "warn", review: true, title: `${total} ${total === 1 ? "lead is" : "leads are"} in "Leads to check"`,
+      text: `${unsure} the agent checked but was not sure are for freshers. ${noDescription} where the agent found no full job description. ` +
+        `${notChecked} the agent has not checked yet.`,
+      fix: `Start with the ${unsure} "Agent unsure" leads: the agent already found the description, so each takes a minute. ` +
+        "Open Verification review, then Leads to check." });
+  }
   if (budgets.ai?.reachedAt)
     list.push({ level: "info", title: "AI page reading limit reached",
       text: `${budgets.ai.limit} AI page reads a day; today's ran out at ${when(budgets.ai.reachedAt)}. The rest wait until tomorrow.` });
@@ -189,12 +199,20 @@ export async function agentReport(db, env, now = Date.now()) {
     groups: waiting.length,
     leads: waiting.reduce((sum, group) => sum + group.length, 0),
   };
-  const held = await db.prepare(`SELECT
-      SUM(CASE WHEN json_extract(payload,'$.research.outcome')='needs-staff' THEN 1 ELSE 0 END) AS needsStaff,
-      SUM(CASE WHEN json_extract(payload,'$.research.outcome')='not-found' THEN 1 ELSE 0 END) AS notFound
-    FROM jobs WHERE status='review'`).first();
-  queue.needsStaff = held?.needsStaff || 0;
-  queue.notFound = held?.notFound || 0;
+  // The same leads Verification review lists under "Leads to check", split the
+  // same way: the agent was unsure, it found no description, or not checked yet.
+  const leadRows = (await db.prepare(`SELECT payload FROM jobs WHERE status='review' AND json_extract(payload,'$.official')=0
+    AND json_extract(payload,'$.discoveryUrl') LIKE 'https://%' ORDER BY checked_at DESC LIMIT 1500`).bind().all()).results;
+  const toCheck = { total: 0, unsure: 0, noDescription: 0, notChecked: 0 };
+  for (const row of leadRows) {
+    const lead = JSON.parse(row.payload);
+    if (!validHTTPS(lead.discoveryUrl) || leadExclusion(lead)) continue;
+    toCheck.total++;
+    toCheck[leadGroup(lead)]++;
+  }
+  queue.toCheck = toCheck;
+  queue.needsStaff = toCheck.unsure;
+  queue.notFound = toCheck.noDescription;
 
   const verified = (await db.prepare("SELECT payload FROM jobs WHERE status='verified'").bind().all()).results;
   const live = verified.filter((row) => visible(JSON.parse(row.payload), now)).length;
