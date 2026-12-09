@@ -293,3 +293,22 @@ test("'Permanent' counts as full-time; a permanent address does not", () => {
   assert.equal(assess(job, now).status, "verified");
   assert.equal(assess({ ...job, description: "Freshers are welcome. Java and SQL. Give your permanent address." }, now).status, "review");
 });
+
+for (const title of ["SDE-III", "Software Engineer II", "SDE 2", "Data Scientist – 3", "Backend Developer III"])
+  test("a title above the first level is experienced: " + title, () => {
+    assert.equal(assess({ ...good(), title }, now).status, "rejected");
+    assert.notEqual(leadExclusionOf(title), null);
+  });
+for (const title of ["SDE 1", "Software Engineer I", "Python Developer - 3 openings", "Data Analyst 2026 batch"])
+  test("not a level above the first: " + title, () => assert.equal(leadExclusionOf(title), null));
+function leadExclusionOf(title) {
+  return leadExclusionFn({ title, location: "Pune" });
+}
+import { leadExclusion as leadExclusionFn, experienceConflict } from "../server/policy.mjs";
+test("a company's history ('more than 200 years of experience') is not a requirement", async () => {
+  const { requiredYears } = await import("../server/lead-research.mjs");
+  const text = "Citi has more than 200 years of experience helping clients. Freshers are welcome.";
+  assert.equal(requiredYears(text), 0);
+  assert.equal(experienceConflict(text), null);
+  assert.equal(requiredYears("Minimum 3 years of experience in Java."), 3);
+});

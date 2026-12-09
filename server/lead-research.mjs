@@ -7,7 +7,7 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand } from "./policy.mjs";
+import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -19,7 +19,8 @@ export function requiredYears(text = "") {
   const t = text.replace(/\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi, " ");
   const found = [...t.matchAll(yearsBeforeExperience), ...t.matchAll(experienceBeforeYears)]
     .map((match) => Number(match[1]))
-    .filter((value) => value >= 1);
+    // "Citi has more than 200 years of experience" is the company's history.
+    .filter((value) => value >= 1 && value <= 30);
   return found.length ? Math.max(...found) : 0;
 }
 import { jobObjects, officialHTMLJob } from "./lead-intake.mjs";
@@ -135,7 +136,7 @@ export function judgePosting(posting, pageUrl, company) {
   const demand = paymentDemand(text);
   if (demand) return { outcome: "rejected", evidenceUrl: pageUrl, evidenceText, reason: `The agent read the job on ${host}: ${demand}` };
   const asked = requiredYears(text);
-  if (seniorTitle.test(posting.title) || asked)
+  if (seniorTitle.test(posting.title) || levelledTitle.test(posting.title) || asked)
     return { outcome: "rejected", evidenceUrl: pageUrl, evidenceText,
       reason: `The agent read the full job description on ${host}: ` +
         (asked ? `it asks for ${asked}+ years of experience.` : "the full title is a senior role.") };

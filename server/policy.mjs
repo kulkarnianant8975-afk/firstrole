@@ -141,7 +141,7 @@ const zeroToOne = /\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi;
 export function experienceConflict(text) {
   const t = text.replace(zeroToOne, " zerotoone ");
   const numeric =
-    /\b(?:[1-9]\d*(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d*|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d*\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
+    /\b(?:[1-9]\d?(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d?|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d?\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
   if (numeric.test(t))
     return "Experience requirements or a mixed range need review; hidden from students.";
   const experienceText = t.replace(
@@ -169,9 +169,13 @@ export function outsideTracks(title = "") {
 
 export const indiaPlace =
   /\b(?:india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|gurgaon|gurugram|noida|delhi|ncr|kolkata|ahmedabad|jaipur|kochi|cochin|indore|chandigarh|mohali|coimbatore|nagpur|nashik|aurangabad|thane|mysore|mysuru|bhubaneswar|lucknow|vadodara|surat|trivandrum|thiruvananthapuram|visakhapatnam|vizag|bhopal|goa|maharashtra|karnataka|telangana|tamil nadu|kerala|gujarat|haryana|uttar pradesh|west bengal|rajasthan|madhya pradesh|andhra pradesh|odisha|punjab|parbhani|nanded|latur|solapur|kolhapur)\b/i;
+// A level above the first in a title: "Engineer II", "SDE-III", "Development Engineer 3".
+// "Developer - 3 openings" is a count, not a level.
+export const levelledTitle =
+  /\b(?:engineer|developer|analyst|scientist|sde)\s*[-–]?\s*(?:ii|iii|iv|v|[2-9])\b(?!\s*(?:openings?|positions?|vacanc\w*|posts?|nos?\b|years?|yrs?))/i;
 // Mid-level and senior markers in a title: "Staff", "Engineer II", "Development Engineer 3".
 const experiencedTitle =
-  /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b|\b(?:engineer|developer|analyst|scientist|sde)\s*(?:ii|iii|iv|[2-9])\b/i;
+  /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b/i;
 // Search results for fresher keywords are often guides, salary pages and listicles.
 const articleTitle =
   /\b(?:how to|salary|salaries|resume|cv format|interview questions|roadmap|guide|tips|training|course|certification|learning path|career path|become an?|what is|syllabus|companies hiring|top|vacancies|jobs\s+(?:in|for)|fresher jobs|skills (?:do|you)|^(?:what|which|why|where)|\d+\+?\s+(?:\w+\s+){0,3}jobs)\b|\?/i;
@@ -179,7 +183,7 @@ const articleTitle =
 const experienceInTitle = /\b(?:0\s*(?:[-–—]|to)\s*(?:[2-9]|1\d)|[1-9]\d*\s*\+?\s*(?:[-–—]|to)?\s*\d*)\s*(?:years?|yrs?)\b/i;
 // Why a lead from a job alert or web search should not reach the staff queue.
 export function leadExclusion({ title = "", location = "" } = {}) {
-  if (experiencedTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
+  if (experiencedTitle.test(title) || levelledTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
     return "Alert title indicates an experienced role or internship.";
   if (articleTitle.test(title)) return "This is an article or course page, not a vacancy.";
   if (experienceInTitle.test(title.replace(zeroToOne, " "))) return "The title asks for more than 0–1 years of experience.";
@@ -249,7 +253,7 @@ const fullTime = /\bfull.?time\b|\bpermanent\b(?!\s+(?:resident|residency|addres
 export function assess(job, now = Date.now()) {
   const t = plain(job.description),
     title = job.title || "";
-  if (/\b(senior|sr\.?|lead|principal|manager|staff|architect)\b/i.test(title))
+  if (/\b(senior|sr\.?|lead|principal|manager|staff|architect)\b/i.test(title) || levelledTitle.test(title))
     return {
       status: "rejected",
       reason: "The title indicates an experienced position.",

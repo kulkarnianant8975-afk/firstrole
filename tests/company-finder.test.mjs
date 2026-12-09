@@ -312,3 +312,18 @@ test("company websites seen in research searches are added, hiring systems are n
   assert.deepEqual(d.sql.prepare("SELECT website, careers_url, source FROM companies").all().map((r) => [r.website, r.careers_url, r.source]),
     [["https://kizora.example/", "https://kizora.example/careers/", "research"]]);
 });
+
+test("a saved careers page that has gone is found again from the home page", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Moved Soft", "https://moved.example/", "https://moved.example/old-careers", "search", "ok", 0, 0, "{}");
+  const site = {
+    "https://moved.example/": '<a href="/join-us">Join us</a>',
+    "https://moved.example/join-us": jobPage("Java Developer", "Full-time role in Pune, India. Freshers are welcome. Java and SQL."),
+  };
+  t.mock.method(globalThis, "fetch", async (input) => site[String(input)] !== undefined
+    ? new Response(site[String(input)], { headers: { "content-type": "text/html" } }) : new Response("gone", { status: 404 }));
+  const counts = await checkCompanies(d, { FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1" });
+  assert.equal(counts.published, 1);
+  assert.equal(d.sql.prepare("SELECT careers_url FROM companies").get().careers_url, "https://moved.example/join-us");
+});

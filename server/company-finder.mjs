@@ -385,7 +385,19 @@ async function readCareers(company, env, spend, now) {
       return { status: "no-careers", postings: [], name: poorName(company.name) ? siteName(home.html, home.url) : company.name,
         note: "The home page has no careers or jobs link." };
   }
-  let careers = await readPublicPage(careersUrl, env);
+  let careers;
+  try {
+    careers = await readPublicPage(careersUrl, env);
+  } catch (error) {
+    // A saved careers address that has gone: look for the link on the home page again.
+    if (error instanceof BlockedError || home || !/HTTP (?:404|410)\b/.test(error.message)) throw error;
+    home = await readPublicPage(company.website, env);
+    careersUrl = careersLink(home.html, home.url);
+    if (!careersUrl || careersUrl === company.careers_url)
+      return { status: "no-careers", postings: [], name: poorName(company.name) ? siteName(home.html, home.url) : company.name,
+        note: "The saved careers page is gone and the home page has no other careers link." };
+    careers = await readPublicPage(careersUrl, env);
+  }
   // Jobs shown by JavaScript: the plain page has no job words, so open it in the browser.
   if (!itWords.test(plain(careers.html)) && careers.via !== "browser" && browserConfigured(env)) {
     try {
