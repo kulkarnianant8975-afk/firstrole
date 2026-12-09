@@ -60,3 +60,30 @@ test("UTF-8 text in quoted-printable and 8-bit parts keeps its characters", () =
   assert.equal(parsed.text.trim(), "Software Developer – Fresher");
   assert.equal(parsed.html.trim(), "<p>You’ll love it – 📢</p>");
 });
+
+test("a nested part whose boundary has capital letters is still split (Naukri's emails)", () => {
+  const raw = [
+    "From: Naukri <info@naukri.com>",
+    "Subject: Jobs for you",
+    'Content-Type: multipart/mixed; boundary="----=_Part_11_22.33"',
+    "",
+    "------=_Part_11_22.33",
+    'Content-Type: multipart/alternative; boundary="----=_Part_44_55.66"',
+    "",
+    "------=_Part_44_55.66",
+    "Content-Type: text/x-amp-html; charset=UTF-8",
+    "",
+    "<html amp4email>amp version</html>",
+    "------=_Part_44_55.66",
+    "Content-Type: text/html; charset=UTF-8",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    '<a href=3D"https://www.naukri.com/job-listings-python-developer-pune-0-to-1-years-101">Python Developer</a>',
+    "------=_Part_44_55.66--",
+    "------=_Part_11_22.33--",
+  ].join("\r\n");
+  const parsed = parseRawEmail(raw);
+  assert.match(parsed.html, /job-listings-python-developer/);
+  assert.doesNotMatch(parsed.html, /amp version/);
+  assert.equal(parsed.text, "");
+});

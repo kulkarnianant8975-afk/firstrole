@@ -74,8 +74,10 @@ export function parseRawEmail(raw, fallbackId = "") {
     if (pSplit < 0) return;
     const pHeaders = parseHeaders(partRaw.slice(0, pSplit));
     const pBody = partRaw.slice(pSplit).replace(/^\r?\n\r?\n/, "");
-    const pCt = (pHeaders["content-type"] || "text/plain").toLowerCase();
-    const nestedBoundary = pCt.match(/boundary\s*=\s*"?([^";\r\n]+)"?/i);
+    const rawCt = pHeaders["content-type"] || "text/plain";
+    const pCt = rawCt.toLowerCase();
+    // Boundaries are case-sensitive ("----=_Part_1"), so they come from the original header.
+    const nestedBoundary = rawCt.match(/boundary\s*=\s*"?([^";\r\n]+)"?/i);
     if (nestedBoundary) {
       for (const sub of pBody.split("--" + nestedBoundary[1])) {
         if (!sub.trim() || sub.trim() === "--") continue;
