@@ -2,23 +2,47 @@ import tls from "node:tls";
 import { extractJobAlerts } from "./email-alerts.mjs";
 import { collectLeads } from "./collection.mjs";
 
-function decodeQuotedPrintable(value) {
-  return String(value || "")
-    .replace(/=\r?\n/g, "")
-    .replace(/=([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+// The IMAP reader keeps each raw byte as one character (latin1), so a body is
+// turned back into bytes and decoded with the charset its part declares. Without
+// this, UTF-8 text such as "–" arrives as "â\x80\x93".
+function bytesOf(value) {
+  return Buffer.from(String(value || ""), "latin1");
 }
 
-function decodeBody(body, encoding = "") {
-  const enc = encoding.toLowerCase().trim();
-  if (enc === "base64") {
-    try {
-      return Buffer.from(body.replace(/\s+/g, ""), "base64").toString("utf8");
-    } catch {
-      return body;
-    }
+function decodeQuotedPrintable(value) {
+  const text = String(value || "").replace(/=\r?\n/g, "");
+  const bytes = [];
+  for (let i = 0; i < text.length; i++) {
+    const hex = text[i] === "=" ? text.slice(i + 1, i + 3) : "";
+    if (/^[0-9A-Fa-f]{2}$/.test(hex)) {
+      bytes.push(parseInt(hex, 16));
+      i += 2;
+    } else bytes.push(text.charCodeAt(i) & 0xff);
   }
-  if (enc === "quoted-printable") return decodeQuotedPrintable(body);
-  return body;
+  return Buffer.from(bytes);
+}
+
+function charsetOf(contentType = "") {
+  return contentType.match(/charset\s*=\s*"?([^";\s]+)"?/i)?.[1] || "utf-8";
+}
+
+function textFrom(bytes, charset) {
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
+export function decodeBody(body, encoding = "", contentType = "") {
+  const enc = encoding.toLowerCase().trim();
+  const value = String(body || "");
+  // Text that is already decoded (characters above one byte) is kept as it is.
+  if (/[^\x00-\xff]/.test(value)) return value;
+  const charset = charsetOf(contentType);
+  if (enc === "base64") return textFrom(Buffer.from(value.replace(/\s+/g, ""), "base64"), charset);
+  if (enc === "quoted-printable") return textFrom(decodeQuotedPrintable(value), charset);
+  return textFrom(bytesOf(value), charset);
 }
 
 function parseHeaders(rawHeaders) {
@@ -59,7 +83,7 @@ export function parseRawEmail(raw, fallbackId = "") {
       }
       return;
     }
-    const decoded = decodeBody(pBody, pHeaders["content-transfer-encoding"]);
+    const decoded = decodeBody(pBody, pHeaders["content-transfer-encoding"], pHeaders["content-type"]);
     if (pCt.includes("text/html")) html += (html ? "\n" : "") + decoded;
     else if (pCt.includes("text/plain")) text += (text ? "\n" : "") + decoded;
   }
@@ -70,7 +94,7 @@ export function parseRawEmail(raw, fallbackId = "") {
       collectPart(part.replace(/^\r?\n/, ""));
     }
   } else {
-    const decoded = decodeBody(body, headers["content-transfer-encoding"]);
+    const decoded = decodeBody(body, headers["content-transfer-encoding"], ct);
     if (ct.toLowerCase().includes("text/html")) html = decoded;
     else text = decoded;
   }

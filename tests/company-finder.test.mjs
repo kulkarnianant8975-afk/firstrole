@@ -51,7 +51,8 @@ test("companies come from the sheet and searches; careers pages are read weekly 
     if (site[url] !== undefined) return new Response(site[url], { headers: { "content-type": "text/html" } });
     return new Response("not found", { status: 404 });
   });
-  const env = { BRAVE_SEARCH_API_KEY: "test", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", FIRSTROLE_COMPANY_SEARCHES_PER_DAY: "1" };
+  const env = { BRAVE_SEARCH_API_KEY: "test", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", FIRSTROLE_COMPANY_SEARCHES_PER_DAY: "1",
+    FIRSTROLE_PAGE_PAUSE_MS: "0" };
   const found = await findCompanies(d, env, { employers: [] });
   assert.deepEqual(found, { added: 2, searches: 1 });
   const names = d.sql.prepare("SELECT website FROM companies ORDER BY website").all().map((r) => r.website);
@@ -155,5 +156,159 @@ test("each job page read from a sitemap employer is listed with what happened to
     ["Java Developer", "bad"], ["Python Developer", "muted"], ["Data Engineer", "muted"]]);
   assert.match(saved.log[0].result, /5\+ years/);
   assert.match(saved.log[1].result, /more than 4 days ago/);
-  assert.equal(saved.log[2].result, "Not one of our four tracks");
+  assert.equal(saved.log[2].result, "Not one of our tracks");
+});
+
+test("the careers link is found by its words, a careers subdomain or a hiring system", async () => {
+  const { careersLink } = await import("../server/company-finder.mjs");
+  const home = "https://www.punesoft.example/";
+  assert.equal(careersLink('<a href="/about">About</a><a href="/join-us">Join Us</a>', home), "https://www.punesoft.example/join-us");
+  assert.equal(careersLink('<a href="/team">We are hiring</a>', home), "https://www.punesoft.example/team");
+  assert.equal(careersLink('<a href="https://careers.punesoft.example/">Life here</a>', home), "https://careers.punesoft.example/");
+  assert.equal(careersLink('<a href="https://punesoft.keka.com/careers/">Openings</a><a href="/careers">Careers</a>', home),
+    "https://punesoft.keka.com/careers/");
+  assert.equal(careersLink('<a href="https://www.linkedin.com/company/punesoft/jobs">Jobs</a>', home), null);
+  assert.equal(careersLink('<a href="/blog">Blog</a>', home), null);
+});
+
+// A small company's careers page that lists its vacancies as text, read by the AI.
+const gemini = (jobs) => Response.json({ candidates: [{ finishReason: "STOP",
+  content: { parts: [{ text: JSON.stringify({ jobs }) }] } }] });
+const careersText = `<html><head><title>Careers | Kizora Software</title><meta property="og:site_name" content="Kizora Software"></head>
+  <body><h1>Current Openings</h1>
+  <h2>Python Developer</h2><p>Freshers can apply. Experience: 0-1 years. Full-time role. Skills: Python, Django and SQL. Send your CV to hr@kizora.example.</p>
+  <h2>PHP Developer</h2><p>Minimum 3 years of experience with Laravel. Full-time role.</p>
+  <footer>Office 4, Baner Road, Pune, Maharashtra 411045</footer></body></html>`;
+const aiJobs = [
+  { title: "Python Developer", company: "Kizora Software", location: "", employment_type: "Full-time", url: "",
+    experience_quote: "Experience: 0-1 years.", excerpt: "Freshers can apply. Experience: 0-1 years. Full-time role. Skills: Python, Django and SQL." },
+  { title: "PHP Developer", company: "Kizora Software", location: "", employment_type: "Full-time", url: "",
+    experience_quote: "Minimum 3 years of experience with Laravel.", excerpt: "Minimum 3 years of experience with Laravel. Full-time role." },
+];
+
+test("vacancies listed as text are read by the AI, each with its own address; an unchanged page is not read again", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Current Openings", "https://kizora.example/", "https://kizora.example/careers", "search", "no-jobs", 0, 0, "{}");
+  d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run("lead-a", "review", Date.now(), JSON.stringify({
+    id: "lead-a", title: "Python Developer", company: "Kizora Software Pvt Ltd", official: false, status: "review",
+    discoveryUrl: "https://www.linkedin.com/jobs/view/77/", sourceKind: "job-alert-email", checkedAt: Date.now() }));
+  let aiCalls = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.includes("generativelanguage.googleapis.com")) {
+      aiCalls++;
+      return gemini(aiJobs);
+    }
+    if (url === "https://kizora.example/careers") return new Response(careersText, { headers: { "content-type": "text/html" } });
+    return new Response("not found", { status: 404 });
+  });
+  const env = { GEMINI_API_KEY: "g", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", FIRSTROLE_PAGE_PAUSE_MS: "0" };
+  const counts = await checkCompanies(d, env);
+  assert.equal(aiCalls, 1);
+  assert.equal(counts.published, 1);
+  assert.equal(counts.leadsAbsorbed, 1);
+  const jobs = d.sql.prepare("SELECT status, payload FROM jobs").all().map((r) => ({ ...JSON.parse(r.payload), status: r.status }));
+  assert.deepEqual(jobs.map((j) => [j.title, j.status, j.company, j.location, j.officialUrl]),
+    [["Python Developer", "verified", "Kizora Software", "Pune", "https://kizora.example/careers#python-developer"]]);
+  // The alert lead for the same job now points at the official job.
+  const sources = d.sql.prepare("SELECT source_url FROM job_sources WHERE job_id=?").all(jobs[0].id).map((r) => r.source_url);
+  assert.ok(sources.includes("https://www.linkedin.com/jobs/view/77/"));
+  const company = d.sql.prepare("SELECT name, status, payload FROM companies").get();
+  assert.equal(company.name, "Kizora Software");
+  assert.equal(company.status, "ok");
+  const saved = JSON.parse(company.payload);
+  assert.deepEqual(saved.log.map((entry) => [entry.title, entry.result]),
+    [["PHP Developer", "Not one of our tracks"], ["Python Developer", "Published for students"]]);
+
+  // Tomorrow the page is the same: one plain read, no AI.
+  d.sql.prepare("UPDATE companies SET next_check_at=0").run();
+  const again = await checkCompanies(d, env);
+  assert.equal(again.unchanged, 1);
+  assert.equal(aiCalls, 1);
+  assert.equal(d.sql.prepare("SELECT status FROM companies").get().status, "ok");
+});
+
+test("when the day's AI reads are used up, the company waits for tomorrow instead of counting as having no jobs", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Kizora Software", "https://kizora.example/", "https://kizora.example/careers", "search", "new", 0, 0, "{}");
+  t.mock.method(globalThis, "fetch", async (input) => String(input) === "https://kizora.example/careers"
+    ? new Response(careersText, { headers: { "content-type": "text/html" } })
+    : gemini(aiJobs));
+  const now = Date.now();
+  const counts = await checkCompanies(d, { GEMINI_API_KEY: "g", FIRSTROLE_AI_PAGES_PER_DAY: "0" }, { now });
+  assert.equal(counts.waiting, 1);
+  const company = d.sql.prepare("SELECT status, next_check_at, payload FROM companies").get();
+  assert.equal(company.status, "waiting");
+  assert.match(JSON.parse(company.payload).note, /AI reading limit/);
+  // Back after the India day turns, not a week later.
+  assert.ok(company.next_check_at > now && company.next_check_at <= now + 25 * 3600000);
+  assert.equal(JSON.parse(company.payload).complete, false);
+});
+
+test("a careers page asking freshers to pay is rejected with the reason", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Fee Soft", "https://feesoft.example/", "https://feesoft.example/careers", "search", "new", 0, 0, "{}");
+  const page = jobPage("Java Developer", "Full-time role in Pune, India. Freshers are welcome. A registration fee of Rs 2,000 is payable.");
+  t.mock.method(globalThis, "fetch", async (input) => String(input) === "https://feesoft.example/careers"
+    ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 }));
+  const counts = await checkCompanies(d, { FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1" });
+  assert.equal(counts.blocked, 1);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM jobs").get().n, 0);
+  const log = JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload).log;
+  assert.match(log[0].result, /pay money/);
+});
+
+test("company names from fresher job alerts are looked up once by likely addresses", async (t) => {
+  const d = db();
+  const { findAlertCompanies, guessAddresses } = await import("../server/company-finder.mjs");
+  assert.deepEqual(guessAddresses("Picoids Technology and Consulting Pvt Ltd").slice(0, 4),
+    ["https://picoids.com/", "https://picoids.in/", "https://picoids.co.in/", "https://picoids.io/"]);
+  const add = (id, company, title, location = "Pune, Maharashtra, India") =>
+    d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(id, "review", Date.now(), JSON.stringify({
+      id, title, company, location, official: false, sourceKind: "job-alert-email", checkedAt: Date.now() }));
+  add("a", "Picoids Technology and Consulting", "Python Developer Fresher");
+  add("b", "Nowhere Labs", "Junior Software Developer");
+  add("c", "Talent Staffing Solutions", "Java Developer Fresher");
+  add("d", "Senior Only Co", "Senior Java Developer");
+  add("e", "Abroad Soft", "Junior Software Developer", "London, United Kingdom");
+  const tried = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    tried.push(url);
+    if (url === "https://picoids.com/")
+      return new Response(`<title>Picoids Technology &amp; Consulting | Software development</title><h1>Picoids</h1>
+        <p>${"We build software products and data platforms for clients in Pune. ".repeat(8)}</p>`,
+        { headers: { "content-type": "text/html" } });
+    if (url === "https://nowhere.com/")
+      return new Response(`<title>Nowhere</title><p>${"This domain is for sale. ".repeat(20)}</p>`, { headers: { "content-type": "text/html" } });
+    return new Response("not found", { status: 404 });
+  });
+  const result = await findAlertCompanies(d, {});
+  assert.deepEqual(result, { learned: 2, tried: 2, found: 1 });
+  const companies = d.sql.prepare("SELECT name, website, source FROM companies").all();
+  assert.deepEqual(companies.map((c) => [c.name, c.website, c.source]),
+    [["Picoids Technology and Consulting", "https://picoids.com/", "alert"]]);
+  assert.deepEqual(d.sql.prepare("SELECT key, status FROM company_names ORDER BY key").all().map((r) => [r.key, r.status]),
+    [["nowhere labs", "not-found"], ["picoids technology consulting", "found"]]);
+  // Each name is tried once.
+  const before = tried.length;
+  assert.deepEqual(await findAlertCompanies(d, {}), { learned: 0, tried: 0, found: 0 });
+  assert.equal(tried.length, before);
+});
+
+test("company websites seen in research searches are added, hiring systems are not", async () => {
+  const d = db();
+  const { rememberCompanies } = await import("../server/company-finder.mjs");
+  const added = await rememberCompanies(d, [
+    { company: "Kizora Software", url: "https://kizora.example/careers/" },
+    { company: "Kizora Software", url: "https://kizora.example/about" },
+    { company: "Board Co", url: "https://jobs.lever.co/boardco/123" },
+    { company: "Portal", url: "https://www.naukri.com/job-listings-1" },
+  ]);
+  assert.equal(added, 1);
+  assert.deepEqual(d.sql.prepare("SELECT website, careers_url, source FROM companies").all().map((r) => [r.website, r.careers_url, r.source]),
+    [["https://kizora.example/", "https://kizora.example/careers/", "research"]]);
 });

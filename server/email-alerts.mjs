@@ -48,7 +48,21 @@ function exclusion(lead) {
 }
 // Greeting, header and footer lines LinkedIn puts around the job cards.
 const alertChrome =
-  /^(?:hi|hello|dear)\b|^\d+\s+new jobs?\b|^a new job matches\b|^new jobs from your\b|^expand your search\b|^apply now$|^easy apply$|^promoted$|^edit alert\b|^see all jobs\b|^jobs you may be interested|^view job\b|^unsubscribe\b|^manage (?:job )?alerts?\b|https?:\/\//i;
+  /^(?:hi|hello|dear)\b|^\d+\s+new jobs?\b|^a new job matches\b|^new jobs from your\b|^expand your search\b|^apply now$|^easy apply$|^promoted$|^edit alert\b|^see all jobs\b|^jobs you may be interested|^view job\b|^unsubscribe\b|^manage (?:job )?alerts?\b|https?:\/\/|\bis hiring for an? .{2,80} role\b|\bbased on your (?:job )?alert\b|\byou['’]ll receive notifications\b|\bmatch(?:es)? your (?:search )?preferences\b/i;
+// Text that went through a wrong decoding step ("â\x80\x93" for "–") is turned
+// back, at most twice. Anything that does not decode cleanly is kept as it is.
+export function repairMojibake(value) {
+  let text = String(value ?? "");
+  for (let round = 0; round < 2; round++) {
+    if (!/[\u00c2-\u00f4][\u0080-\u00bf]/.test(text) || /[^\x00-\xff]/.test(text)) break;
+    const fixed = Buffer.from(text, "latin1").toString("utf8");
+    if (fixed.includes("\ufffd")) break;
+    text = fixed;
+  }
+  return text;
+}
+// Invisible characters email templates put before greetings and names.
+const clean = (value) => plain(repairMojibake(value)).replace(/[\u200b-\u200f\u2060\ufeff]/g, "").trim();
 export function extractJobAlerts(messages) {
   const byURL = new Map();
   let ignoredMessages = 0;
@@ -68,10 +82,10 @@ export function extractJobAlerts(messages) {
       if (!url || !title || !company) return;
       const lead = {
         url,
-        title: plain(title).slice(0, 240),
-        company: plain(company).slice(0, 120),
-        location: plain(location || ""),
-        snippet: plain([title, company, location].join(" ")),
+        title: clean(title).slice(0, 240),
+        company: clean(company).slice(0, 120),
+        location: clean(location || ""),
+        snippet: clean([title, company, location].join(" ")),
         sourceMessageId: message.id,
         sourceKind: "job-alert-email",
       };
@@ -86,7 +100,7 @@ export function extractJobAlerts(messages) {
         const lines = chunk
           .slice(0, match.index)
           .split(/\r?\n/)
-          .map((s) => s.trim())
+          .map((s) => clean(s))
           .filter(
             (s) =>
               s &&

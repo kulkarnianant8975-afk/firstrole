@@ -7,7 +7,9 @@ const DAY = 24 * 60 * 60 * 1000;
 const IST = 330 * 60 * 1000;
 // "ai" counts paid AI page reads and "companies" the searches that find new
 // employers; both share this ledger with the web searches.
-const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 30 };
+// AI page reads are cheap (one short page each) and are what lets the agent read
+// small companies' careers pages, so they get the largest daily allowance.
+const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 150 };
 const LIMIT_SETTINGS = {
   discovery: "FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY",
   research: "FIRSTROLE_RESEARCH_SEARCHES_PER_DAY",

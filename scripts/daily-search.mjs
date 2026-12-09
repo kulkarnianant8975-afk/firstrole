@@ -8,7 +8,7 @@ import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { backupDaily } from "./backup.mjs";
-import { findCompanies, checkCompanies } from "../server/company-finder.mjs";
+import { findCompanies, findAlertCompanies, rememberCompanies, checkCompanies } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
 import { sendDailyAlerts } from "../server/job-alerts.mjs";
 import { sendRegistrationNotices } from "../server/registrations.mjs";
@@ -88,14 +88,19 @@ do {
     if (!backup.skipped) console.log(JSON.stringify({ backup }));
 
     // Look up leads that carry only a title and company; the daily search budget limits it.
-    const research = await researchLeads(env.DB, env).catch((error) => ({ error: error.message }));
+    // Company websites the searches show are kept for the company finder.
+    const sites = [];
+    const research = await researchLeads(env.DB, env, { onEmployerSite: (company, url) => sites.push({ company, url }) })
+      .catch((error) => ({ error: error.message }));
+    if (!research.skipped && !research.error) research.companiesAdded = await rememberCompanies(env.DB, sites).catch(() => 0);
     if (!research.skipped) console.log(JSON.stringify({ research }));
     await record("research", research);
 
-    // Read the careers pages of companies that are due this week.
+    // Read the careers pages of companies that are due today.
     const companies = await findCompanies(env.DB, env)
-      .then(async (found) => ({ found, ...(await checkCompanies(env.DB, env, {
-        limit: Number(env.FIRSTROLE_COMPANIES_PER_RUN) || 15,
+      .then(async (found) => ({ found, fromAlerts: await findAlertCompanies(env.DB, env)
+        .catch((error) => ({ error: error.message })), ...(await checkCompanies(env.DB, env, {
+        limit: Number(env.FIRSTROLE_COMPANIES_PER_RUN) || 40,
       })) }))
       .catch((error) => ({ error: error.message }))
       .finally(closeBrowser);

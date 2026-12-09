@@ -7,7 +7,7 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays } from "./policy.mjs";
+import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -132,6 +132,8 @@ export function judgePosting(posting, pageUrl, company) {
   const text = postingText(posting);
   const host = new URL(pageUrl).hostname.replace(/^www\./, "");
   const evidenceText = evidenceSentence(posting.experienceQuote || text);
+  const demand = paymentDemand(text);
+  if (demand) return { outcome: "rejected", evidenceUrl: pageUrl, evidenceText, reason: `The agent read the job on ${host}: ${demand}` };
   const asked = requiredYears(text);
   if (seniorTitle.test(posting.title) || asked)
     return { outcome: "rejected", evidenceUrl: pageUrl, evidenceText,
@@ -154,6 +156,7 @@ export function aiPosting(job) {
     ...(job.location ? { jobLocation: { address: job.location } } : {}),
     ...(job.employmentType ? { employmentType: job.employmentType } : {}),
     experienceQuote: job.experienceQuote,
+    ...(job.url ? { url: job.url } : {}),
     readBy: "ai",
   };
 }
@@ -162,12 +165,14 @@ const squash = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
 
 // Reads an employer page a second time and builds the official job. Structured
 // data must be identical; AI-read text must still be on the page.
-export async function officialJob(page, posting, company, env, discoveryUrl) {
+// jobUrl names the vacancy when one page lists several ("careers#python-developer");
+// it is still read at page.url.
+export async function officialJob(page, posting, company, env, discoveryUrl, jobUrl = page.url) {
   const again = await readPage(page.url, env);
   const verified = posting.readBy === "ai"
     ? squash(plain(again.html)).includes(squash(posting.description.slice(0, 600)))
     : JSON.stringify(jobObjects(again.html).find((item) => item.title === posting.title)) === JSON.stringify(posting);
-  const job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, page.url, posting, verified);
+  const job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, jobUrl, posting, verified);
   return { ...job, provider: "official-page", discoveryUrl, sourcePosting: posting,
     ...(posting.readBy === "ai" ? { readBy: "ai" } : {}) };
 }
@@ -228,15 +233,20 @@ export async function researchLead(lead, env, spend = async () => true) {
   const query = [`"${cleanTitle(lead.title)}"`, knownCompany(lead.company) ? lead.company : "", city].filter(Boolean).join(" ");
   if (!(await spend("research", query))) return { outcome: "deferred", query };
   const results = await search(query, env.BRAVE_SEARCH_API_KEY);
+  // The company's own website, when the search shows it, is kept so the company
+  // finder can read its careers page every day for free.
+  const employerSites = knownCompany(lead.company) ? results.map((result) => result.url).filter((url) =>
+    readable(url) && isEmployerPage(url, lead.company) &&
+    !workdayHost.test(new URL(url).hostname) && !pathBoardHost.test(new URL(url).hostname)) : [];
   const settled = await examine(lead, results.map((result) => result.url).filter(readable), state);
-  if (settled) return { ...settled, query, searched: true };
+  if (settled) return { ...settled, query, searched: true, employerSites };
   const { copy } = state;
   return copy
-    ? { outcome: "needs-staff", query, searched: true, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
+    ? { outcome: "needs-staff", query, searched: true, employerSites, evidenceUrl: copy.evidenceUrl, evidenceText: copy.evidenceText,
       reason: copy.unclear
         ? `The description on ${copy.host} needs a person to read it: ${copy.unclear}`
         : `A copy of this job on ${copy.host} shows no experience requirement. Check the original before publishing.` }
-    : { outcome: "not-found", query, searched: true,
+    : { outcome: "not-found", query, searched: true, employerSites,
       reason: "The agent could not find this job's full description. Check it by hand." };
 }
 
@@ -248,7 +258,8 @@ export async function recheckOfficialPage(old, env = {}) {
     ? (squash(plain(page.html)).includes(squash(stored.description.slice(0, 600))) ? stored : null)
     : jobObjects(page.html).find((item) => item.title === old.title);
   if (!posting) throw new Error("This vacancy is no longer on the employer's page.");
-  return officialJob(page, posting, old.company, env, old.discoveryUrl);
+  // The job keeps its address (and so its id) even when the page redirects.
+  return officialJob(page, posting, old.company, env, old.discoveryUrl, old.officialUrl);
 }
 
 async function replacePayload(db, id, previousPayload, job) {
@@ -296,7 +307,8 @@ export async function researchQueue(db, now = Date.now(), env = {}) {
     .map(({ group }) => group);
 }
 
-export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now() } = {}) {
+// onEmployerSite(company, url) hears of each company website the searches show.
+export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now(), onEmployerSite } = {}) {
   if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
   const queue = (await researchQueue(db, now, env)).slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
@@ -333,6 +345,7 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
       found = { ...found, outcome: "rejected",
         reason: `The employer's page says it was posted on ${found.job.postedDate}, more than ${newJobDays(env)} days ago.` };
     if (found.searched === false) counts.freeReads++;
+    for (const url of found.employerSites || []) onEmployerSite?.(first.company, url);
     counts.researched += group.length;
     const research = {
       checkedAt: Date.now(), outcome: found.outcome, query: found.query,

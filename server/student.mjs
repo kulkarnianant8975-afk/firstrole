@@ -55,7 +55,7 @@ export async function handleStudent(request, env, { db, owner, path }) {
       record = {
         job: {
           title: job.title, company: job.company, location: job.location, track: job.track,
-          applyUrl: job.officialUrl || job.discoveryUrl || null,
+          applyUrl: job.officialUrl || job.companyApplyUrl || null,
         },
         history: [],
       };

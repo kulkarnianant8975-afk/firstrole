@@ -625,6 +625,7 @@ const alternateRoles = {
   "Python Developer": "Python software engineer",
   "Data Science": "associate data scientist",
   "Data Analyst": "graduate data analyst",
+  "Software Engineer": "associate software engineer",
 };
 
 function indexedIdentity(rawTitle) {
@@ -658,6 +659,7 @@ const atsRoleKeywords = {
   "Python Developer": '("Python" OR "Backend" OR "Software Engineer")',
   "Data Science": '("Data Scientist" OR "Data Science" OR "Machine Learning")',
   "Data Analyst": '("Data Analyst" OR "Business Intelligence" OR "Analytics")',
+  "Software Engineer": '("Associate Software Engineer" OR "Software Engineer Trainee" OR "Graduate Software Engineer")',
 };
 
 // The exact search a discovery task sends, so callers can budget and deduplicate it.

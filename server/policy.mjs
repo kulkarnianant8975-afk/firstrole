@@ -5,7 +5,15 @@ export const TRACKS = [
   "Python Developer",
   "Data Science",
   "Data Analyst",
+  // General software roles that name no language ("Associate Software Engineer").
+  "Software Engineer",
 ];
+// Java and Python students can apply for general software roles too.
+export function trackFits(jobTrack, preferredTrack) {
+  if (!preferredTrack) return true;
+  return jobTrack === preferredTrack ||
+    (jobTrack === "Software Engineer" && ["Java Developer", "Python Developer"].includes(preferredTrack));
+}
 export function plain(html = "") {
   return String(html)
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
@@ -29,6 +37,20 @@ const notTrackWork =
   /\b(?:recruit\w*|talent acquisition|trainer|instructor|faculty|teacher|tutor|mentor|writer|content|evangelist|advocate)\b/;
 const notDeveloperWork =
   /\b(?:sales|marketing|support|customer success|business development|operations|ops)\b/;
+// Developer and engineer titles that can fit a Java or Python fresher.
+const softwareTitle =
+  /\b(?:software|backend|back.end|full.?stack|application|web)\s+(?:developer|engineer|programmer|development engineer)\b|\bsde\b|\bprogrammer\b|\b(?:junior|jr\.?|trainee|associate|graduate|fresher|entry.level)\s+(?:software\s+)?(?:developer|engineer|programmer)\b|\b(?:developer|programmer|software)\s+(?:trainee|fresher)\b|\b(?:engineer\s+trainee|trainee\s+engineer|graduate\s+engineer)\b/;
+// "Graduate Engineer Trainee" and "Associate Engineer" are mostly mechanical or
+// civil jobs, so a title without a software word needs computer work in the text.
+const softwareWord = /software|developer|programmer|\bsde\b|backend|back.end|full.?stack|\bweb\b|application/;
+const computerWork =
+  /\b(?:software|computer science|information technology|programming|coding|developer|java|python|sql|cse|mca|bca)\b|\bb\.?\s?(?:tech|e)\.?\s*\(?(?:cs|cse|it)\b/;
+// Titles and descriptions built on another language or platform are not general
+// software jobs for Java or Python students.
+const otherStackTitle =
+  /\b(?:php|laravel|\.net|dotnet|c#|asp|react|angular|vue|node(?:\.?js)?|mern|mean|flutter|android|ios|swift|kotlin|golang|go developer|ruby|rails|salesforce|sap|wordpress|shopify|magento|unity|unreal|drupal|servicenow|mainframe|cobol|test|tester|testing|qa|quality|automation|devops|cloud|network|security|sre|embedded|firmware|ui|ux|designer|frontend|front.end)\b/;
+const otherStackText =
+  /\b(?:php|laravel|\.net|c#|asp\.net|node\.?js|react(?:\.?js)?|angular|vue(?:\.?js)?|flutter|android|ios|swift|kotlin|golang|ruby on rails|salesforce|sap abap|wordpress|magento)\b/;
 export function roleFor(title, description = "") {
   const s = title.toLowerCase(),
     d = description.toLowerCase();
@@ -42,9 +64,41 @@ export function roleFor(title, description = "") {
     return "Python Developer";
   if (/\bjava\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Java Developer";
-  if (/software|backend|back.end|graduate\s+engineer|associate\s+engineer/.test(s) && /developer|engineer|trainee/.test(s)) {
-    if (/\bjava\b/.test(d)) return "Java Developer";
-    if (/\bpython\b/.test(d)) return "Python Developer";
+  if (!softwareTitle.test(s)) return null;
+  if (!softwareWord.test(s) && !computerWork.test(d)) return null;
+  if (/\bjava\b/.test(d)) return "Java Developer";
+  if (/\bpython\b/.test(d)) return "Python Developer";
+  // Web and full-stack jobs name their languages; without Java or Python they are not ours.
+  if (otherStackTitle.test(s) || /full.?stack|\bweb\b/.test(s) || otherStackText.test(d)) return null;
+  return "Software Engineer";
+}
+
+// Genuine employers do not charge freshers money or keep their documents, and a
+// bond can tie a fresher to one company for years. Such jobs are never shown.
+const candidatePays = new RegExp([
+  String.raw`\b(?:registration|training|joining|placement|certification|security|interview|application|onboarding|documentation|verification|kit|laptop|refundable|caution)\s+(?:fees?|charges|deposit)\b`,
+  String.raw`\b(?:candidates?|applicants?|you|students?|freshers?)\s+(?:will\s+)?(?:have to|must|need to|needs to|should|are required to|is required to)\s+(?:pay|deposit)\b`,
+  String.raw`\bpay\s+(?:a\s+|an\s+|the\s+)?(?:one.time\s+|nominal\s+|small\s+|refundable\s+)?(?:fees?|deposit)\b`,
+  String.raw`\b(?:submit|deposit|keep|retain|hold|surrender)\w*\s+(?:your\s+|the\s+|all\s+)?original\s+(?:certificates?|documents?|mark.?sheets?|degree)`,
+].join("|"), "gi");
+const bond =
+  /\b(?:(?:service|employment|training)\s+bond|bond\s+(?:of|for)\s+(?:\d|one|two|three)|(?:\d+(?:\.\d+)?|one|two|three)\s*[-\s]?\s*(?:years?|yrs?|months?)\s+(?:service\s+)?bond|sign\s+(?:a\s+)?bond|bond\s+(?:agreement|amount|period)|bond\s*[:–-]\s*(?:\d|one|two|three)|service\s+agreement)\b/gi;
+const denied = /\b(?:no|not|never|without|zero|nil|free of|don'?t|do not|does not|doesn'?t|won'?t|will not|neither|nor)\b[^.]{0,30}$/i;
+const employerPays = /reimburs|paid by (?:the )?company|company (?:will )?(?:pays?|bears?|sponsors?)|sponsored|free of cost/i;
+export function paymentDemand(text = "") {
+  const t = String(text);
+  for (const pattern of [candidatePays, bond]) {
+    for (const match of t.matchAll(pattern)) {
+      const start = match.index, end = start + match[0].length;
+      const before = t.slice(Math.max(0, start - 50), start);
+      const after = t.slice(end, end + 40);
+      if (denied.test(before) || employerPays.test(before + match[0] + after) ||
+          /^\s*[:\-–]?\s*(?:no|nil|none|not applicable|n\/a)\b/i.test(after))
+        continue;
+      return pattern === bond
+        ? `The job asks for a bond or service agreement ("${match[0].trim()}"). 1St-Role does not list such jobs.`
+        : `The job asks candidates to pay money or hand over original documents ("${match[0].trim()}"). Genuine employers do not charge freshers.`;
+    }
   }
   return null;
 }
@@ -103,7 +157,7 @@ export function experienceConflict(text) {
   return null;
 }
 
-// Titles worth a staff check: IT work in or near the four tracks, never
+// Titles worth a staff check: IT work in or near our tracks, never
 // mechanical, sales or hardware roles that share words like "engineer".
 const itTitle =
   /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|sql|trainee|graduate engineer|associate engineer)\b/i;
@@ -129,7 +183,7 @@ export function leadExclusion({ title = "", location = "" } = {}) {
     return "Alert title indicates an experienced role or internship.";
   if (articleTitle.test(title)) return "This is an article or course page, not a vacancy.";
   if (experienceInTitle.test(title.replace(zeroToOne, " "))) return "The title asks for more than 0–1 years of experience.";
-  if (outsideTracks(title)) return "The title is outside the four IT tracks.";
+  if (outsideTracks(title)) return "The title is outside our IT tracks.";
   const place = location.trim();
   if (place && !indiaPlace.test(place) && !/^(?:remote|hybrid|on-?site|location to confirm|india eligibility to confirm)$/i.test(place))
     return "The alert location is outside India.";
@@ -170,7 +224,9 @@ function staffCheckedLead(job, t, now) {
       job.staffCheckedAt > now + 60000)
     return { status: "review", reason: "The staff check is older than 7 days. Open the job link again and re-approve." };
   if (!TRACKS.includes(job.track))
-    return { status: "rejected", reason: "The role is outside the four selected IT tracks." };
+    return { status: "rejected", reason: "The role is outside our IT tracks." };
+  if (!companyLink(job.companyApplyUrl))
+    return { status: "review", reason: "Add the job's link on the company's own website, then approve again." };
   const conflict = t && experienceConflict(t);
   if (conflict) return { status: "review", reason: conflict };
   return {
@@ -180,6 +236,16 @@ function staffCheckedLead(job, t, now) {
   };
 }
 
+// Job sites, social networks and link shorteners: never the company's own page.
+const jobSiteHost =
+  /(?:^|\.)(?:linkedin\.com|lnkd\.in|naukri\.com|indeed\.[a-z.]+|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.[a-z.]+|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|angel\.co|hirist\.(?:tech|com)|iimjobs\.com|freshersworld\.com|jobaaj\.com|simplyhired\.[a-z.]+|jooble\.org|careerjet\.[a-z.]+|adzuna\.[a-z.]+|freshersnow\.com|fresherslive\.com|offcampusjobs4u\.com|workindia\.in|placementindia\.com|quikr\.com|ambitionbox\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|youtube\.com|whatsapp\.com|t\.me|telegram\.me|bit\.ly|tinyurl\.com|cutt\.ly|rb\.gy)$/i;
+// True for an https link that is not on a job site: the company's own page or
+// its own hiring system.
+export function companyLink(url) {
+  return validHTTPS(url) && !jobSiteHost.test(new URL(url).hostname);
+}
+// "Permanent" is how many Indian companies say full-time.
+const fullTime = /\bfull.?time\b|\bpermanent\b(?!\s+(?:resident|residency|address|account))|\bon.?roll\b/i;
 export function assess(job, now = Date.now()) {
   const t = plain(job.description),
     title = job.title || "";
@@ -197,6 +263,8 @@ export function assess(job, now = Date.now()) {
       status: "rejected",
       reason: "This workspace is for full-time fresher roles.",
     };
+  const demand = paymentDemand(t);
+  if (demand) return { status: "rejected", reason: demand };
   if (job.dateConflict)
     return { status: "review", reason: "Official posting dates conflict or are invalid." };
   const today = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
@@ -237,7 +305,7 @@ export function assess(job, now = Date.now()) {
   if (!TRACKS.includes(job.track))
     return {
       status: "rejected",
-      reason: "The role is outside the four selected IT tracks.",
+      reason: "The role is outside our IT tracks.",
     };
   if (!job.indiaEligible)
     return {
@@ -246,7 +314,7 @@ export function assess(job, now = Date.now()) {
     };
   if (job.applicationConcern)
     return { status: "review", reason: job.applicationConcern };
-  if (!/full.time/i.test(job.employment + " " + t))
+  if (!fullTime.test(job.employment + " " + t))
     return {
       status: "review",
       reason: "Full-time employment is not explicit in the source.",

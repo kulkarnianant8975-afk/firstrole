@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -729,10 +729,14 @@ export async function handleAPI(request, env) {
           throw err("Choose the track this job belongs to.");
         if (!validHTTPS(old.discoveryUrl))
           throw err("This lead has no working job link to check.", 409);
+        // Students apply on the company's own page, never through a job site.
+        if (!companyLink(body.companyApplyUrl))
+          throw err("Paste the job's link on the company's own website (not LinkedIn, Naukri or another job site).");
         const now = Date.now();
         fresh = {
           ...old,
           track: body.track,
+          companyApplyUrl: new URL(body.companyApplyUrl).href,
           reviewTier: "staff-checked",
           leadChecks: {
             linkOpen: checks.linkOpen === true,

@@ -193,6 +193,7 @@ async function companyWebsites(db) {
         checkedAt: row.checked_at || null, nextCheckAt: row.next_check_at || null, jobs: saved.jobs || 0,
         sitemap: Boolean(saved.sitemap), pagesRead: Object.keys(saved.seen || {}).length, progress: saved.progress || null,
         note: saved.sitemap ? null : saved.note || null,
+        unchangedSince: saved.unchangedSince || null,
         log: (saved.log || []).slice(0, saved.sitemap ? 100 : 10),
       };
     }),

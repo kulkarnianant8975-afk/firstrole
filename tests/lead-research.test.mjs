@@ -221,3 +221,13 @@ test("a year requirement written with an HTML code (5&#43; years) still rejects"
   assert.equal(verdict.outcome, "rejected");
   assert.match(verdict.reason, /5\+ years/);
 });
+
+test("company websites in the research search results are handed to the company finder", async (t) => {
+  const d = db();
+  lead(d, { id: "s1", title: "Junior Software Developer", company: "Example Startup" });
+  web(t, ["https://www.linkedin.com/jobs/view/s1/", "https://www.examplestartup.in/about", "https://jobs.lever.co/examplestartup/1",
+    "https://jobfound.org/example-startup-junior-software-developer"], {});
+  const sites = [];
+  await researchLeads(d, env, { onEmployerSite: (company, url) => sites.push([company, url]) });
+  assert.deepEqual(sites, [["Example Startup", "https://www.examplestartup.in/about"]]);
+});

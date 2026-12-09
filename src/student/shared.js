@@ -7,7 +7,15 @@ export const STAGES = [
 ];
 export const stageLabel = Object.fromEntries(STAGES);
 
-export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst"];
+export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst", "Software Engineer"];
+
+// Same rule as trackFits in server/policy.mjs: Java and Python students also see
+// general software roles.
+export function trackFits(jobTrack, preferredTrack) {
+  if (!preferredTrack) return true;
+  return jobTrack === preferredTrack ||
+    (jobTrack === "Software Engineer" && ["Java Developer", "Python Developer"].includes(preferredTrack));
+}
 
 export function hostOf(url) {
   try {
@@ -38,13 +46,14 @@ export function ago(time) {
 }
 
 export const staffChecked = (job) => job.reviewTier === "staff-checked";
-export const applyLink = (job) => safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.discoveryUrl) : null);
+// Students always apply on the company's own page, never through a job site.
+export const applyLink = (job) => safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.companyApplyUrl) : null);
 export const experienceLabel = (job) =>
   staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher · 0–1 yrs" : "Fresher";
 export const isRemote = (job) => /\bremote\b/i.test(`${job.location || ""} ${job.mode || ""}`);
 
 export function matchesProfile(job, prefs = {}) {
-  if (prefs.track && job.track !== prefs.track) return false;
+  if (!trackFits(job.track, prefs.track)) return false;
   const location = String(job.location || "").toLowerCase();
   if (isRemote(job)) return Boolean(prefs.remote) && job.indiaEligible === true;
   return !prefs.location || location.includes(String(prefs.location).toLowerCase());
@@ -62,6 +71,7 @@ export function skillMatch(job, prefs = {}) {
 export function fitScore(job, prefs = {}) {
   let score = 0;
   if (prefs.track && job.track === prefs.track) score += 50;
+  else if (prefs.track && trackFits(job.track, prefs.track)) score += 35;
   if (matchesProfile(job, { ...prefs, track: null })) score += 25;
   score += (skillMatch(job, prefs) || 0) / 5;
   score += Math.max(0, 7 - (Date.now() - (job.staffCheckedAt || job.checkedAt)) / 86400000);

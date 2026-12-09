@@ -207,11 +207,13 @@ test("failed source is recorded as partial coverage, not a successful empty sear
   );
   const env = { FIRSTROLE_STAFF_IDS: "owner,other,different-user", DB: db(), BRAVE_SEARCH_API_KEY: "test" };
   const run = await (await handleAPI(req("/runs", {}), env)).json();
-  for (let i = 0; i < 4; i++)
+  // One web search task per track.
+  const { TRACKS } = await import("../server/policy.mjs");
+  for (let i = 0; i < TRACKS.length; i++)
     await handleAPI(req(`/runs/${run.id}/advance`, {}), env);
   const state = await (await handleAPI(req("/state"), env)).json();
   assert.equal(state.runs[0].status, "partial");
-  assert.equal(state.runs[0].events.length, 4);
+  assert.equal(state.runs[0].events.length, TRACKS.length);
   assert.ok(state.runs[0].events.every((e) => e.status === "error"));
 });
 test("Happenstance uses documented chat id, stays private and enforces budget", async (t) => {
@@ -543,15 +545,22 @@ test("staff can publish a checked LinkedIn lead with its own label and withdraw 
   assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks }, "student"), env)).status, 403);
   assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Cooking", checks }), env)).status, 400);
 
+  // Students apply on the company's own page: a job-site link or no link is refused.
+  const companyApplyUrl = "https://examplestartup.in/careers/software-engineer";
+  assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks }), env)).status, 400);
+  assert.equal((await handleAPI(req("/jobs/lead-1/approve-lead",
+    { track: "Java Developer", checks, companyApplyUrl: lead.discoveryUrl }), env)).status, 400);
+
   const partial = await (await handleAPI(req("/jobs/lead-1/approve-lead",
-    { track: "Java Developer", checks: { ...checks, india: false } }), env)).json();
+    { track: "Java Developer", checks: { ...checks, india: false }, companyApplyUrl }), env)).json();
   assert.equal(partial.status, "review");
   assert.equal((await (await handleAPI(req("/state", undefined, "student"), env)).json()).jobs.length, 0);
 
-  const approved = await (await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks }), env)).json();
+  const approved = await (await handleAPI(req("/jobs/lead-1/approve-lead", { track: "Java Developer", checks, companyApplyUrl }), env)).json();
   assert.equal(approved.status, "verified");
   assert.equal(approved.reviewTier, "staff-checked");
   assert.equal(approved.reviewedBy, "owner");
+  assert.equal(approved.companyApplyUrl, companyApplyUrl);
   const student = await (await handleAPI(req("/state", undefined, "student"), env)).json();
   assert.deepEqual(student.jobs.map((j) => [j.id, j.reviewTier, j.track]), [["lead-1", "staff-checked", "Java Developer"]]);
   const page = await (await handleAPI(req("/jobs?track=Java%20Developer", undefined, "student"), env)).json();

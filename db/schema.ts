@@ -210,3 +210,20 @@ export const agentLog = sqliteTable(
   },
   (table) => [index("agent_log_created").on(table.createdAt)],
 );
+// Company names seen in job alerts. The agent looks for each one's own website
+// once (free, by trying likely addresses) and adds the ones it finds to
+// `companies`, whose careers pages it then reads every day.
+export const companyNames = sqliteTable(
+  "company_names",
+  {
+    key: text("key").primaryKey(),
+    name: text("name").notNull(),
+    firstSeenAt: integer("first_seen_at").notNull(),
+    lastSeenAt: integer("last_seen_at").notNull(),
+    // new | found | not-found
+    status: text("status").notNull(),
+    website: text("website"),
+    triedAt: integer("tried_at").notNull().default(0),
+  },
+  (table) => [index("company_names_status").on(table.status, table.lastSeenAt)],
+);

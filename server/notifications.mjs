@@ -8,7 +8,7 @@
 // notifications also get it as a Web Push message: end-to-end encrypted, sent
 // only to known push services, never between 21:00 and 08:00 India time, at
 // most three a day, and carrying a title, a short line and an in-app link only.
-import { visible } from "./policy.mjs";
+import { visible, TRACKS } from "./policy.mjs";
 import { matchesProfile } from "./job-alerts.mjs";
 
 const IST = 330 * 60 * 1000;
@@ -21,7 +21,6 @@ const NOTICES_PER_DAY = 3;
 const MAX_DEVICES = 5;
 export const KINDS = ["jobs", "tracked", "notices", "account"];
 const OPTIONAL = ["jobs", "tracked", "notices"];
-const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst"];
 // Web Push services of Chrome/Android, Firefox, Safari/iOS and Edge. The server
 // only ever sends to these, so a subscription cannot point it at another host.
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|android\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]+\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;

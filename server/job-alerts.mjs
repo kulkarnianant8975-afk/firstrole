@@ -2,7 +2,7 @@
 // turned alerts on gets the new verified jobs that match their track and city.
 // Sending needs a Resend key and a verified sending address; without them this
 // does nothing. Every email carries a signed one-click unsubscribe link.
-import { visible } from "./policy.mjs";
+import { visible, trackFits } from "./policy.mjs";
 import { hmacHex } from "./billing.mjs";
 
 const IST = 330 * 60 * 1000;
@@ -17,7 +17,7 @@ export function alertsConfigured(env) {
 const indiaDay = (now) => new Date(now + IST).toISOString().slice(0, 10);
 
 export function matchesProfile(job, prefs) {
-  if (prefs.track && job.track !== prefs.track) return false;
+  if (!trackFits(job.track, prefs.track)) return false;
   const location = String(job.location || "").toLowerCase();
   if (/\bremote\b/.test(location)) return Boolean(prefs.remote) && job.indiaEligible === true;
   return !prefs.location || location.includes(String(prefs.location).toLowerCase());

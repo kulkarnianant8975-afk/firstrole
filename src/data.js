@@ -3,6 +3,7 @@ export const tracks = [
   "Python Developer",
   "Data Science",
   "Data Analyst",
+  "Software Engineer",
 ];
 
 function words(value) {

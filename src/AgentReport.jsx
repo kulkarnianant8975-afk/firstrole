@@ -368,6 +368,7 @@ const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkat
 const SITE_STATUS = {
   ok: ["Jobs found", "good"],
   "no-jobs": ["Read: no fresher jobs for our tracks", "muted"],
+  waiting: ["Waiting for AI reading (today's limit reached)", "warn"],
   "no-careers": ["No careers page found", "muted"],
   blocked: ["The site does not allow automated reading", "bad"],
   error: ["Could not open the site", "bad"],
@@ -382,7 +383,8 @@ function CompanyWebsites({ companies, now }) {
     <>
       <p className="ar-sub">
         The agent reads these companies' own careers websites. This is free: no paid search is used.
-        Big employers are read every hour until all their India IT jobs are read; other companies about once a week.
+        Big employers are read every hour until all their India IT jobs are read. Other companies are read every day;
+        a page that has not changed since the last full read is not read again in full.
       </p>
       {big.map((c) => (
         <section className="ar-panel" key={c.website}>
@@ -454,7 +456,11 @@ function CompanyWebsites({ companies, now }) {
                     <tr key={c.website}>
                       <th scope="row"><a href={c.careersUrl || c.website} target="_blank" rel="noreferrer">{c.name}</a></th>
                       <td>{c.checkedAt ? when(c.checkedAt) : "Not yet"}</td>
-                      <td className={`ar-result tone-${tone}`}>{text}</td>
+                      <td className={`ar-result tone-${tone}`}>
+                        {text}
+                        {c.note && <small className="ar-site-note">{c.note}</small>}
+                        {c.unchangedSince && <small className="ar-site-note">No change since {when(c.unchangedSince)}.</small>}
+                      </td>
                       <td>{c.jobs}</td>
                     </tr>
                   );

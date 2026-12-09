@@ -141,6 +141,7 @@ const lead = () => ({
   track: "Java Developer",
   description: "Software Engineer Example Startup Pune",
   discoveryUrl: "https://www.linkedin.com/jobs/view/123/",
+  companyApplyUrl: "https://examplestartup.in/careers/software-engineer",
   official: false,
   reviewTier: "staff-checked",
   leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: true },
@@ -159,6 +160,8 @@ for (const [name, change] of Object.entries({
   notIndia: { leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: false } },
   expired: { staffCheckedAt: now - LEAD_MAX_AGE - 1 },
   noLink: { discoveryUrl: "" },
+  noCompanyLink: { companyApplyUrl: undefined },
+  jobSiteCompanyLink: { companyApplyUrl: "https://www.naukri.com/job-listings-software-engineer-1" },
   noTrack: { track: null },
   experiencedSnippet: { description: "Software Engineer 2+ years of experience in Java" },
   seniorTitle: { title: "Senior Software Engineer" },
@@ -219,4 +222,74 @@ test("only openings posted in the last few days count as new", async () => {
   assert.equal(postedTooLongAgo({}, {}, now), false);
   assert.equal(leadTooOld({ checkedAt: now - 3 * 86400000 }, {}, now), false);
   assert.equal(leadTooOld({ checkedAt: now - 5 * 86400000 }, {}, now), true);
+});
+
+// The fifth track: general software roles that name no language.
+for (const [title, description, track] of [
+  ["Associate Software Engineer", "", "Software Engineer"],
+  ["Software Engineer Trainee", "Strong programming fundamentals.", "Software Engineer"],
+  ["Junior Software Developer", "", "Software Engineer"],
+  ["SDE 1", "", "Software Engineer"],
+  ["Programmer Analyst Trainee", "", "Software Engineer"],
+  ["Software Engineer", "Python and Django.", "Python Developer"],
+  ["Full Stack Developer", "Java, Spring Boot and React.", "Java Developer"],
+  ["Graduate Engineer Trainee", "B.Tech (CSE/IT) graduates. Coding round.", "Software Engineer"],
+  ["Graduate Engineer Trainee", "Java and SQL basics.", "Java Developer"],
+])
+  test(`general software title is in a track: ${title} / ${description || "no description"}`, () =>
+    assert.equal(roleFor(title, description), track));
+for (const [title, description] of [
+  ["Graduate Engineer Trainee", "B.E. Mechanical. Production planning on the shop floor."],
+  ["Associate Engineer", "Diploma in civil engineering. Site supervision."],
+  ["React Developer", ""],
+  ["PHP Developer", ""],
+  ["Web Developer", "PHP and Laravel."],
+  ["Software Engineer", "Node.js and React."],
+  ["Software Test Engineer", ""],
+  ["Full Stack Developer", "MERN stack."],
+])
+  test(`not a general software job for our students: ${title} / ${description || "no description"}`, () =>
+    assert.equal(roleFor(title, description), null));
+
+test("Java and Python students also get general software jobs; other tracks do not", async () => {
+  const { trackFits } = await import("../server/policy.mjs");
+  assert.equal(trackFits("Software Engineer", "Java Developer"), true);
+  assert.equal(trackFits("Software Engineer", "Python Developer"), true);
+  assert.equal(trackFits("Software Engineer", "Data Analyst"), false);
+  assert.equal(trackFits("Java Developer", "Python Developer"), false);
+  assert.equal(trackFits("Data Analyst", null), true);
+});
+
+// Jobs that charge freshers, keep their documents or tie them with a bond.
+for (const text of [
+  "Candidates must pay a refundable security deposit of Rs. 25,000 before joining.",
+  "A registration fee of Rs 500 applies.",
+  "Selected candidates have to deposit their original certificates at joining.",
+  "2 years service bond applies.",
+  "Bond: 2 years.",
+  "You will have to sign a bond with the company.",
+  "Pay a one-time training fee to start the program.",
+])
+  test("job asking freshers for money, documents or a bond is rejected: " + text, () => {
+    const decision = assess({ ...good(), description: "Full-time. Freshers are welcome. " + text }, now);
+    assert.equal(decision.status, "rejected");
+    assert.match(decision.reason, /pay money|original documents|bond/);
+  });
+for (const text of [
+  "There is no registration fee.",
+  "We never charge any fee from candidates.",
+  "There is no bond.",
+  "Bond: No.",
+  "Certification fees are reimbursed by the company.",
+  "We pay INR 4,00,000 per annum.",
+  "You will build payment processing systems.",
+  "No service agreement.",
+])
+  test("ordinary job text is not taken for a payment demand: " + text, () =>
+    assert.equal(assess({ ...good(), description: "Full-time. Freshers are welcome. Java and SQL. " + text }, now).status, "verified"));
+
+test("'Permanent' counts as full-time; a permanent address does not", () => {
+  const job = { ...good(), employment: "", description: "Freshers are welcome. Java and SQL. Job type: Permanent." };
+  assert.equal(assess(job, now).status, "verified");
+  assert.equal(assess({ ...job, description: "Freshers are welcome. Java and SQL. Give your permanent address." }, now).status, "review");
 });

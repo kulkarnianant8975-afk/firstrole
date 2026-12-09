@@ -35,3 +35,28 @@ test("pollImapAlerts skips cleanly when IMAP credentials are absent", async () =
   const res = await pollImapAlerts(null, [], {});
   assert.equal(res.skipped, true);
 });
+
+test("UTF-8 text in quoted-printable and 8-bit parts keeps its characters", () => {
+  // The IMAP reader holds raw bytes as latin1 characters, as here.
+  const bytes = (text) => Buffer.from(text, "utf8").toString("latin1");
+  const raw = [
+    "From: LinkedIn <jobalerts-noreply@linkedin.com>",
+    "Subject: Jobs",
+    'Content-Type: multipart/alternative; boundary="b"',
+    "",
+    "--b",
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "Software Developer =E2=80=93 Fresher",
+    "--b",
+    "Content-Type: text/html; charset=utf-8",
+    "Content-Transfer-Encoding: 8bit",
+    "",
+    bytes("<p>You’ll love it – 📢</p>"),
+    "--b--",
+  ].join("\r\n");
+  const parsed = parseRawEmail(raw);
+  assert.equal(parsed.text.trim(), "Software Developer – Fresher");
+  assert.equal(parsed.html.trim(), "<p>You’ll love it – 📢</p>");
+});

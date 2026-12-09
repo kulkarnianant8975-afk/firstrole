@@ -110,5 +110,25 @@ test("LinkedIn greeting and header lines are not read as jobs, and non-IT titles
     ["Mechanical Design Engineer", "Example Motors", "Chennai"],
   ]);
   assert.equal(leads[0].discoveryExclusion, null);
-  assert.equal(leads[1].discoveryExclusion, "The title is outside the four IT tracks.");
+  assert.equal(leads[1].discoveryExclusion, "The title is outside our IT tracks.");
+});
+
+test("titles garbled by a wrong decoding step are repaired; LinkedIn's newer header lines are skipped", async () => {
+  const { repairMojibake } = await import("../server/email-alerts.mjs");
+  assert.equal(repairMojibake("Software Developer â\u0080\u0093 Fresher"), "Software Developer – Fresher");
+  assert.equal(repairMojibake("ð\u009f\u0093¢ Freshers Hiring"), "📢 Freshers Hiring");
+  assert.equal(repairMojibake("Café Coffee Day"), "Café Coffee Day");
+  const text = [
+    "‌Hi Anant,",
+    "Johnson Controls is hiring for a Design Engineer role. This is based on your alert for “python developer”.",
+    "Python Developer â\u0080\u0093 Fresher",
+    "Example Labs",
+    "Pune, Maharashtra, India",
+    "View job: https://www.linkedin.com/comm/jobs/view/333/",
+    "----------------------------------------",
+    "You’ll receive notifications when new jobs are posted that match your search preferences.",
+  ].join("\n");
+  const { leads } = extractJobAlerts([{ id: "m2", from: "LinkedIn <jobalerts-noreply@linkedin.com>", text }]);
+  assert.deepEqual(leads.map((l) => [l.title, l.company, l.location]),
+    [["Python Developer – Fresher", "Example Labs", "Pune, Maharashtra, India"]]);
 });

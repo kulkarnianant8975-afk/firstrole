@@ -44,8 +44,10 @@ import {
   ChevronLeft,
   GraduationCap,
   Megaphone,
+  Laptop,
 } from "lucide-react";
 import { tracks, blank, matchesJobSearch } from "./data";
+import { trackFits } from "./student/shared";
 import StudentApp from "./student/StudentApp";
 import LoginPage from "./student/LoginPage";
 import ConsentPage from "./student/ConsentPage";
@@ -58,6 +60,7 @@ const icons = {
   "Python Developer": Braces,
   "Data Science": FlaskConical,
   "Data Analyst": ChartNoAxesCombined,
+  "Software Engineer": Laptop,
 };
 const nav = [
   ["discover", "Discover jobs", LayoutGrid],
@@ -120,7 +123,7 @@ async function api(path, body) {
   return data;
 }
 function matchesPreferences(job, preferences) {
-  if (preferences.track && job.track !== preferences.track) return false;
+  if (!trackFits(job.track, preferences.track)) return false;
   const location = job.location?.toLowerCase() ?? "";
   if (/\bremote\b/i.test(location + " " + (job.mode ?? ""))) {
     return preferences.remote && job.indiaEligible === true;
@@ -134,7 +137,13 @@ const staffChecked = (job) => job.reviewTier === "staff-checked";
 const experienceLabel = (job) =>
   staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
 const applyLink = (job) =>
-  safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.discoveryUrl) : null);
+  safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.companyApplyUrl) : null);
+// A quick check before sending; the server applies the full rule (companyLink).
+const companyPageLink = (value) => {
+  const link = safeLink(String(value || "").trim());
+  return Boolean(link) && !/(?:^|\.)(?:linkedin\.com|lnkd\.in|naukri\.com|indeed\.[a-z.]+|internshala\.com|foundit\.in|glassdoor\.[a-z.]+|shine\.com|monster\.[a-z.]+|apna\.co|wellfound\.com|instahyre\.com|cutshort\.io)$/i
+    .test(new URL(link).hostname);
+};
 const leadCheckItems = [
   ["linkOpen", "I opened the job link and it is still accepting applications."],
   ["companyReal", "The company is real (website or company page checked)."],
@@ -285,6 +294,7 @@ function App() {
     [contactQuery, setContactQuery] = useState(""),
     [leadTrack, setLeadTrack] = useState(""),
     [leadChecks, setLeadChecks] = useState({}),
+    [leadLink, setLeadLink] = useState(""),
     [students, setStudents] = useState(null),
     [studentQuery, setStudentQuery] = useState(""),
     [notice, setNotice] = useState({ title: "", body: "", link: "", track: "" }),
@@ -304,6 +314,7 @@ function App() {
   useEffect(() => {
     setLeadTrack(selected?.track || "");
     setLeadChecks({});
+    setLeadLink(selected?.companyApplyUrl || "");
   }, [selected?.id]);
   async function refresh() {
     try {
@@ -524,7 +535,7 @@ function App() {
       const updated = await api(
         `/jobs/${encodeURIComponent(job.id)}/${action}`,
         action === "approve-lead"
-          ? { track: leadTrack, checks: leadChecks }
+          ? { track: leadTrack, checks: leadChecks, companyApplyUrl: leadLink.trim() }
           : { note: "" },
       );
       setSelected(updated);
@@ -1037,7 +1048,7 @@ function App() {
                   />
                   <Stat
                     label="Your track focus"
-                    value={preferences.track || "All 4 tracks"}
+                    value={preferences.track || "All tracks"}
                     icon={Briefcase}
                     note={preferences.location || "All India locations"}
                     onClick={openPreferences}
@@ -1969,7 +1980,7 @@ function App() {
                       setPreferenceDraft((p) => ({ ...p, track: e.target.value || null }))
                     }
                   >
-                    <option value="">All 4 IT tracks</option>
+                    <option value="">All IT tracks</option>
                     {tracks.map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
@@ -2447,6 +2458,10 @@ function App() {
                 Posted on {selected.source || "a job site"}, not on an official company
                 careers system. Checked {selected.staffCheckedAt ? ago(selected.staffCheckedAt) : ""};
                 each check lasts 7 days.
+                {safeLink(selected.companyApplyUrl) ? (
+                  <> Students apply on <a href={safeLink(selected.companyApplyUrl)} target="_blank" rel="noreferrer">
+                    {new URL(selected.companyApplyUrl).hostname.replace(/^www\./, "")}</a>.</>
+                ) : " No company link yet, so students do not see it. Approve it again with the company's link."}
               </p>
             </div>
             ) : (
@@ -2551,9 +2566,26 @@ function App() {
             {isStaff && selected.status !== "verified" && !selected.official && selected.status !== "rejected" && (
               <div className="review-controls">
                 <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
-                  Open the job link above, then confirm each point. Students will see
+                  Open the job link above, find the same job on the company's own website,
+                  then confirm each point. Students apply through the company's link and see
                   this job marked "Checked by placement team" for 7 days.
                 </p>
+                <label className="lead-track">
+                  Job link on the company's own website
+                  <input
+                    type="url"
+                    inputMode="url"
+                    placeholder="https://company.com/careers/..."
+                    value={leadLink}
+                    onChange={(e) => setLeadLink(e.target.value)}
+                    aria-invalid={Boolean(leadLink) && !companyPageLink(leadLink)}
+                  />
+                  <small className="muted">
+                    {leadLink && !companyPageLink(leadLink)
+                      ? "Use the company's own page, not LinkedIn, Naukri or another job site."
+                      : "If the company has no page for this job, do not publish it."}
+                  </small>
+                </label>
                 <label className="lead-track">
                   Track
                   <select value={leadTrack} onChange={(e) => setLeadTrack(e.target.value)}>
@@ -2576,7 +2608,7 @@ function App() {
                 <div>
                   <button
                     className="button primary"
-                    disabled={busy || !leadTrack || !leadCheckItems.every(([key]) => leadChecks[key])}
+                    disabled={busy || !leadTrack || !companyPageLink(leadLink) || !leadCheckItems.every(([key]) => leadChecks[key])}
                     onClick={() => leadAction(selected, "approve-lead")}
                   >
                     Publish as checked by placement team
