@@ -132,6 +132,12 @@ test("daily alerts go once a day to the signed-in address, with matching jobs an
   assert.equal((await sendDailyAlerts(d, env, { now: Date.parse("2026-12-08T01:00:00Z") })).reason, "before 8:00 IST");
   assert.equal((await sendDailyAlerts(d, env, { now: morning })).sent, 1);
   assert.equal((await sendDailyAlerts(d, env, { now: morning + 3600000 })).sent, 0);
+  // Next morning the same job was rechecked overnight: it is not emailed again, even after a profile save.
+  await handleAPI(req("/profile", profile), env);
+  d.sql.prepare("UPDATE jobs SET checked_at=?, payload=json_set(payload,'$.checkedAt',?) WHERE id='pune-java'")
+    .run(morning + 86400000 - 3600000, morning + 86400000 - 3600000);
+  assert.equal((await sendDailyAlerts(d, env, { now: morning + 86400000 })).sent, 0);
+  assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].to, ["student@example.com"]);
   assert.match(sent[0].text, /Java Developer — Example, Pune/);
   assert.equal(sent[0].text.includes("Python Developer"), false);

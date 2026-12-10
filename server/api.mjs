@@ -695,6 +695,8 @@ export async function handleAPI(request, env) {
         alerts: { daily: wantsAlerts },
         ...(wantsAlerts ? { alertEmail } : {}),
         ...(kept.alertsLastSentDay ? { alertsLastSentDay: kept.alertsLastSentDay, alertsLastSentAt: kept.alertsLastSentAt } : {}),
+        // Jobs already emailed are not emailed again.
+        ...(Array.isArray(kept.alertsTold) ? { alertsTold: kept.alertsTold.filter((id) => typeof id === "string").slice(-300) } : {}),
         ...(skills.length ? { skills } : {}),
         ...(appliedIds.length ? { appliedIds } : {}),
       };

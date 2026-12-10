@@ -9,7 +9,7 @@
 // only to known push services, never between 21:00 and 08:00 India time, at
 // most three a day, and carrying a title, a short line and an in-app link only.
 import { visible, TRACKS } from "./policy.mjs";
-import { matchesProfile } from "./job-alerts.mjs";
+import { notYetAnnounced, withAnnounced } from "./job-alerts.mjs";
 
 const IST = 330 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -171,13 +171,13 @@ export async function notifyNewJobs(db, env, { now = Date.now(), policyVersion }
   for (const student of await eligibleStudents(db, env, policyVersion, now)) {
     const stored = student.notify ? JSON.parse(student.notify) : {};
     if (stored.jobs === false || stored.lastJobsDay === today) continue;
-    const since = stored.lastJobsAt || now - DAY;
     const prefs = student.payload ? JSON.parse(student.payload) : {};
-    const fresh = jobs.filter((job) => (job.staffCheckedAt || job.checkedAt) > since && matchesProfile(job, prefs))
+    const fresh = notYetAnnounced(jobs, prefs, stored.told)
       .sort((a, b) => (b.staffCheckedAt || b.checkedAt) - (a.staffCheckedAt || a.checkedAt));
     stored.lastJobsDay = today;
     if (fresh.length) {
       stored.lastJobsAt = now;
+      stored.told = withAnnounced(stored.told, fresh);
       await notify(db, student.owner, {
         kind: "jobs",
         title: `${fresh.length} new ${fresh.length === 1 ? "job matches" : "jobs match"} your profile`,

@@ -171,3 +171,31 @@ test("staff notices: staff only, plain text, chosen role, three a day", async ()
   assert.equal(listed.body.sentNotices.length, 3);
   assert.equal(listed.body.sentNotices[0].author, "tpo@institute.test");
 });
+
+test("a job is announced once: its daily recheck does not make it new again", async () => {
+  const d = db();
+  const env = { DB: d, FIRSTROLE_FREE_TRIAL: "1" };
+  const day = 86400_000;
+  const job = (id, checkedAt, fields = {}) => ({ id, title: "Java Developer", company: "Acme", track: "Java Developer", location: "Pune",
+    description: "Freshers welcome. No experience required.", employment: "Full-time", official: true, sourceLinked: true,
+    independentCheck: true, active: true, checkedAt, staffReviewed: true, indiaEligible: true, status: "verified",
+    quote: "Freshers welcome", ...fields });
+  const put = (j) => d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET checked_at=excluded.checked_at, payload=excluded.payload")
+    .run(j.id, j.status, j.checkedAt, JSON.stringify(j));
+  put(job("a", MORNING - 3600_000));
+  assert.equal((await notifyNewJobs(d, env, { now: MORNING, policyVersion: POLICY_VERSION })).sent, 3);
+  // Next morning: job "a" was rechecked overnight, and one new job "n" appeared.
+  put(job("a", MORNING + day - 3600_000));
+  put(job("n", MORNING + day - 3600_000, { title: "Python Developer", track: "Python Developer", company: "Newco" }));
+  assert.equal((await notifyNewJobs(d, env, { now: MORNING + day, policyVersion: POLICY_VERSION })).sent, 3);
+  const second = d.sql.prepare("SELECT title, body FROM notifications WHERE owner='s1' ORDER BY created_at DESC").get();
+  assert.equal(second.title, "1 new job matches your profile");
+  assert.equal(second.body, "Python Developer at Newco");
+  // The morning after, nothing new: no note at all.
+  put(job("a", MORNING + 2 * day - 3600_000));
+  put(job("n", MORNING + 2 * day - 3600_000, { title: "Python Developer", track: "Python Developer", company: "Newco" }));
+  assert.equal((await notifyNewJobs(d, env, { now: MORNING + 2 * day, policyVersion: POLICY_VERSION })).sent, 0);
+  // Changing notification settings keeps the record of what was announced.
+  await call(env, "/notifications/settings", { notices: false });
+  assert.ok(JSON.parse(d.sql.prepare("SELECT notify FROM students WHERE owner='s1'").get().notify).told.length === 2);
+});

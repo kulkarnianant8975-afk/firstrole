@@ -23,6 +23,19 @@ export function matchesProfile(job, prefs) {
   return !prefs.location || location.includes(String(prefs.location).toLowerCase());
 }
 
+// A job is announced to a student once. Its daily recheck refreshes checkedAt, so
+// "checked since the last message" would announce the same jobs every day; instead
+// each student keeps a list of the jobs already announced (short ids, newest last).
+const TOLD_LIMIT = 300;
+const shortId = (job) => String(job.id).slice(0, 16);
+export function notYetAnnounced(jobs, prefs, told = []) {
+  const known = new Set(told);
+  return jobs.filter((job) => !known.has(shortId(job)) && matchesProfile(job, prefs));
+}
+export function withAnnounced(told = [], fresh = []) {
+  return [...new Set([...told, ...fresh.map(shortId)])].slice(-TOLD_LIMIT);
+}
+
 export async function unsubscribeToken(env, owner) {
   return (await hmacHex(env.FIRSTROLE_SESSION_SECRET, "alerts-unsubscribe:" + owner)).slice(0, 32);
 }
@@ -61,10 +74,9 @@ export async function sendDailyAlerts(db, env, { now = Date.now() } = {}) {
     const prefs = JSON.parse(row.payload);
     if (!prefs.alerts?.daily || !prefs.alertEmail || prefs.alertsLastSentDay === today) continue;
     counts.students++;
-    const since = prefs.alertsLastSentAt || now - DAY;
-    const fresh = jobs.filter((job) => (job.staffCheckedAt || job.checkedAt) > since && matchesProfile(job, prefs))
-      .slice(0, MAX_JOBS);
+    const fresh = notYetAnnounced(jobs, prefs, prefs.alertsTold).slice(0, MAX_JOBS);
     let sentAt = prefs.alertsLastSentAt || null;
+    let told = prefs.alertsTold || [];
     if (!fresh.length) counts.empty++;
     else {
       const token = await unsubscribeToken(env, row.owner);
@@ -87,14 +99,15 @@ export async function sendDailyAlerts(db, env, { now = Date.now() } = {}) {
         if (!response.ok) throw new Error(`Resend returned HTTP ${response.status}.`);
         counts.sent++;
         sentAt = now;
+        told = withAnnounced(told, fresh);
       } catch {
         counts.failed++;
         continue;
       }
     }
     // Recorded on the stored row so a profile save in between is kept.
-    await db.prepare(`UPDATE preferences SET payload=json_set(payload,'$.alertsLastSentDay',?,'$.alertsLastSentAt',?) WHERE owner=?`)
-      .bind(today, sentAt, row.owner).run();
+    await db.prepare(`UPDATE preferences SET payload=json_set(payload,'$.alertsLastSentDay',?,'$.alertsLastSentAt',?,'$.alertsTold',json(?))
+      WHERE owner=?`).bind(today, sentAt, JSON.stringify(told), row.owner).run();
   }
   return counts;
 }
