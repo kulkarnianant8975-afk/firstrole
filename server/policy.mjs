@@ -229,15 +229,42 @@ function staffCheckedLead(job, t, now) {
     return { status: "review", reason: "The staff check is older than 7 days. Open the job link again and re-approve." };
   if (!TRACKS.includes(job.track))
     return { status: "rejected", reason: "The role is outside our IT tracks." };
-  if (!companyLink(job.companyApplyUrl))
+  // Students apply on the company's own page, or on LinkedIn when the company's own
+  // careers page sends applicants there.
+  if (job.applyRoute === "linkedin") {
+    if (!linkedInJobUrl(job.discoveryUrl) || !companyLink(job.companyCareersUrl))
+      return { status: "review", reason: "Give the company's own careers page that sends applicants to LinkedIn, then approve again." };
+  } else if (!companyLink(job.companyApplyUrl))
     return { status: "review", reason: "Add the job's link on the company's own website, then approve again." };
   const conflict = t && experienceConflict(t);
   if (conflict) return { status: "review", reason: conflict };
   return {
     status: "verified",
     reviewTier: "staff-checked",
-    reason: "Checked by the placement team: link open, real company, fresher-friendly, India.",
+    reason: job.applyRoute === "linkedin"
+      ? "Checked by the placement team: link open, real company, fresher-friendly, India. The company takes applications through LinkedIn."
+      : "Checked by the placement team: link open, real company, fresher-friendly, India.",
   };
+}
+
+// A LinkedIn job page: https://www.linkedin.com/jobs/view/123/
+export function linkedInJobUrl(url) {
+  try {
+    const { protocol, hostname, pathname } = new URL(url);
+    return protocol === "https:" && /^(?:www\.)?linkedin\.com$/i.test(hostname) && /^\/jobs\/view\/\d+\/?$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+// Where a student applies: the employer's page, or for a job checked by staff the
+// company's own link (or LinkedIn, when the company takes applications there).
+// The same rule is in src/student/shared.js.
+export function studentApplyUrl(job) {
+  if (validHTTPS(job.officialUrl)) return job.officialUrl;
+  if (job.reviewTier !== "staff-checked") return null;
+  if (job.applyRoute === "linkedin") return linkedInJobUrl(job.discoveryUrl) ? job.discoveryUrl : null;
+  return companyLink(job.companyApplyUrl) ? job.companyApplyUrl : null;
 }
 
 // Job sites, social networks and link shorteners: never the company's own page.

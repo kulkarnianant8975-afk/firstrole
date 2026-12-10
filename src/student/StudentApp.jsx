@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { matchesJobSearch } from "../data";
 import {
-  STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, experienceLabel,
+  STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, applySiteName, viaLinkedIn, experienceLabel,
   isRemote, matchesProfile, skillMatch, fitScore, profileCompleteness,
 } from "./shared";
 import { pushSupport, deviceSubscription, enablePush, disablePush } from "./push";
@@ -302,7 +302,15 @@ function JobPanel({ job, application, prefs, onClose, setStage, live, api, refre
         <section className="sa-check">
           <div className="sa-check-title"><ShieldCheck {...ICON} /> What we checked</div>
           {staffChecked(job) ? (
-            <p>A placement team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
+            <>
+              <p>A placement team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
+              {viaLinkedIn(job) && (
+                <p>
+                  {job.company} takes applications through LinkedIn: its own careers page
+                  {hostOf(job.companyCareersUrl) ? <> ({hostOf(job.companyCareersUrl)})</> : null} sends applicants there.
+                </p>
+              )}
+            </>
           ) : (
             <>
               {job.quote && <blockquote>“{job.quote}”</blockquote>}
@@ -318,7 +326,7 @@ function JobPanel({ job, application, prefs, onClose, setStage, live, api, refre
           {apply && (
             <a className="sa-btn sa-btn-primary" href={apply} target="_blank" rel="noopener noreferrer"
               onClick={() => { if (!application || application.stage === "saved") setStage(job, "applied"); }}>
-              Apply on {staffChecked(job) ? siteName(job.source) : hostOf(apply) || "employer site"} <ArrowUpRight size={15} />
+              Apply on {applySiteName(job)} <ArrowUpRight size={15} />
             </a>
           )}
           <label className="sa-stage-select">

@@ -47,7 +47,7 @@ import {
   Laptop,
 } from "lucide-react";
 import { tracks, blank, matchesJobSearch } from "./data";
-import { trackFits } from "./student/shared";
+import { trackFits, applyLink, viaLinkedIn, applySiteName } from "./student/shared";
 import StudentApp from "./student/StudentApp";
 import LoginPage from "./student/LoginPage";
 import ConsentPage from "./student/ConsentPage";
@@ -136,8 +136,11 @@ function matchesPreferences(job, preferences) {
 const staffChecked = (job) => job.reviewTier === "staff-checked";
 const experienceLabel = (job) =>
   staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
-const applyLink = (job) =>
-  safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.companyApplyUrl) : null);
+// A lead found on LinkedIn: only these can use the LinkedIn route.
+const linkedInLead = (job) => {
+  const link = safeLink(job?.discoveryUrl);
+  return Boolean(link) && /^(?:www\.)?linkedin\.com$/i.test(new URL(link).hostname) && /^\/jobs\/view\/\d+\/?$/.test(new URL(link).pathname);
+};
 // A quick check before sending; the server applies the full rule (companyLink).
 const companyPageLink = (value) => {
   const link = safeLink(String(value || "").trim());
@@ -295,6 +298,9 @@ function App() {
     [leadTrack, setLeadTrack] = useState(""),
     [leadChecks, setLeadChecks] = useState({}),
     [leadLink, setLeadLink] = useState(""),
+    [leadRoute, setLeadRoute] = useState("company"),
+    [leadCareers, setLeadCareers] = useState(""),
+    [leadLinkedinSeen, setLeadLinkedinSeen] = useState(false),
     [students, setStudents] = useState(null),
     [studentQuery, setStudentQuery] = useState(""),
     [notice, setNotice] = useState({ title: "", body: "", link: "", track: "" }),
@@ -315,6 +321,11 @@ function App() {
     setLeadTrack(selected?.track || "");
     setLeadChecks({});
     setLeadLink(selected?.companyApplyUrl || "");
+    // The agent may already know the company's careers page sends applicants to LinkedIn.
+    const careers = selected?.companyCareersUrl || selected?.research?.companyCareersUrl || "";
+    setLeadRoute(selected?.applyRoute === "linkedin" || (careers && !selected?.companyApplyUrl) ? "linkedin" : "company");
+    setLeadCareers(careers);
+    setLeadLinkedinSeen(false);
   }, [selected?.id]);
   async function refresh() {
     try {
@@ -535,7 +546,8 @@ function App() {
       const updated = await api(
         `/jobs/${encodeURIComponent(job.id)}/${action}`,
         action === "approve-lead"
-          ? { track: leadTrack, checks: leadChecks, companyApplyUrl: leadLink.trim() }
+          ? { track: leadTrack, checks: leadChecks, route: leadRoute, companyApplyUrl: leadLink.trim(),
+              companyCareersUrl: leadCareers.trim(), linkedinConfirmed: leadLinkedinSeen }
           : { note: "" },
       );
       setSelected(updated);
@@ -2458,7 +2470,11 @@ function App() {
                 Posted on {selected.source || "a job site"}, not on an official company
                 careers system. Checked {selected.staffCheckedAt ? ago(selected.staffCheckedAt) : ""};
                 each check lasts 7 days.
-                {safeLink(selected.companyApplyUrl) ? (
+                {viaLinkedIn(selected) && safeLink(selected.companyCareersUrl) ? (
+                  <> Students apply on LinkedIn: the company's own careers page (<a href={safeLink(selected.companyCareersUrl)}
+                    target="_blank" rel="noreferrer">{new URL(selected.companyCareersUrl).hostname.replace(/^www\./, "")}</a>) sends
+                    applicants there{selected.linkedinRouteCheck?.by === "agent" ? ", which the agent confirmed" : ", as the staff member confirmed"}.</>
+                ) : safeLink(selected.companyApplyUrl) ? (
                   <> Students apply on <a href={safeLink(selected.companyApplyUrl)} target="_blank" rel="noreferrer">
                     {new URL(selected.companyApplyUrl).hostname.replace(/^www\./, "")}</a>.</>
                 ) : " No company link yet, so students do not see it. Approve it again with the company's link."}
@@ -2566,26 +2582,67 @@ function App() {
             {isStaff && selected.status !== "verified" && !selected.official && selected.status !== "rejected" && (
               <div className="review-controls">
                 <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
-                  Open the job link above, find the same job on the company's own website,
-                  then confirm each point. Students apply through the company's link and see
-                  this job marked "Checked by placement team" for 7 days.
+                  Open the job link above, confirm each point and give the company's own page:
+                  the job's page on the company's website, or its careers page when the company
+                  takes applications through LinkedIn. Students see this job marked "Checked by
+                  placement team" for 7 days.
                 </p>
-                <label className="lead-track">
-                  Job link on the company's own website
-                  <input
-                    type="url"
-                    inputMode="url"
-                    placeholder="https://company.com/careers/..."
-                    value={leadLink}
-                    onChange={(e) => setLeadLink(e.target.value)}
-                    aria-invalid={Boolean(leadLink) && !companyPageLink(leadLink)}
-                  />
-                  <small className="muted">
-                    {leadLink && !companyPageLink(leadLink)
-                      ? "Use the company's own page, not LinkedIn, Naukri or another job site."
-                      : "If the company has no page for this job, do not publish it."}
-                  </small>
-                </label>
+                {linkedInLead(selected) && (
+                  <fieldset className="lead-route">
+                    <legend>Where students apply</legend>
+                    <label>
+                      <input type="radio" name="lead-route" checked={leadRoute === "company"} onChange={() => setLeadRoute("company")} />
+                      The job is on the company's own website
+                    </label>
+                    <label>
+                      <input type="radio" name="lead-route" checked={leadRoute === "linkedin"} onChange={() => setLeadRoute("linkedin")} />
+                      The company takes applications through LinkedIn
+                    </label>
+                  </fieldset>
+                )}
+                {leadRoute === "linkedin" && linkedInLead(selected) ? (
+                  <>
+                    <label className="lead-track">
+                      The company's own careers page that sends applicants to LinkedIn
+                      <input
+                        type="url"
+                        inputMode="url"
+                        placeholder="https://company.com/careers"
+                        value={leadCareers}
+                        onChange={(e) => setLeadCareers(e.target.value)}
+                        aria-invalid={Boolean(leadCareers) && !companyPageLink(leadCareers)}
+                      />
+                      <small className="muted">
+                        {leadCareers && !companyPageLink(leadCareers)
+                          ? "Use the company's own page, not LinkedIn or another job site."
+                          : "1St-Role opens this page and checks that it links to LinkedIn jobs. Students then get this LinkedIn job's link."}
+                      </small>
+                    </label>
+                    <label>
+                      <input type="checkbox" checked={leadLinkedinSeen} onChange={(e) => setLeadLinkedinSeen(e.target.checked)} />
+                      I saw this page send applicants to LinkedIn (a LinkedIn jobs or "apply" link).
+                    </label>
+                  </>
+                ) : (
+                  <label className="lead-track">
+                    Job link on the company's own website
+                    <input
+                      type="url"
+                      inputMode="url"
+                      placeholder="https://company.com/careers/..."
+                      value={leadLink}
+                      onChange={(e) => setLeadLink(e.target.value)}
+                      aria-invalid={Boolean(leadLink) && !companyPageLink(leadLink)}
+                    />
+                    <small className="muted">
+                      {leadLink && !companyPageLink(leadLink)
+                        ? "Use the company's own page, not LinkedIn, Naukri or another job site."
+                        : linkedInLead(selected)
+                          ? "If the company's careers page sends applicants to LinkedIn instead, choose that above."
+                          : "If the company has no page for this job, do not publish it."}
+                    </small>
+                  </label>
+                )}
                 <label className="lead-track">
                   Track
                   <select value={leadTrack} onChange={(e) => setLeadTrack(e.target.value)}>
@@ -2608,7 +2665,9 @@ function App() {
                 <div>
                   <button
                     className="button primary"
-                    disabled={busy || !leadTrack || !companyPageLink(leadLink) || !leadCheckItems.every(([key]) => leadChecks[key])}
+                    disabled={busy || !leadTrack || !leadCheckItems.every(([key]) => leadChecks[key]) ||
+                      (leadRoute === "linkedin" && linkedInLead(selected)
+                        ? !companyPageLink(leadCareers) || !leadLinkedinSeen : !companyPageLink(leadLink))}
                     onClick={() => leadAction(selected, "approve-lead")}
                   >
                     Publish as checked by placement team
@@ -2667,7 +2726,7 @@ function App() {
                     rel="noopener noreferrer"
                   >
                     <ExternalLink size={16} />{" "}
-                    {staffChecked(selected) ? `Apply on ${selected.source || "job site"}` : "Apply on employer site"}
+                    Apply on {applySiteName(selected)}
                   </a>
                 )}
                 {isStaff && staffChecked(selected) && (

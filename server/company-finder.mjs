@@ -151,6 +151,26 @@ function poorName(name = "") {
     /\b(?:details|openings?|engineer|developer|analyst|hiring|vacanc(?:y|ies))\b/i.test(text) || /^www\.|\.[a-z]{2,3}$/i.test(text);
 }
 
+// Links on a company's page that send applicants to LinkedIn: its LinkedIn jobs
+// page or a LinkedIn job, or a LinkedIn link named like applying or openings.
+// A LinkedIn icon in the footer ("Follow us") is not one.
+export function linkedinApplyLinks(html, baseUrl) {
+  const found = new Set();
+  for (const match of String(html).matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    let url;
+    try {
+      url = new URL(match[1].replace(/&amp;/g, "&"), baseUrl);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "https:" || !/(?:^|\.)linkedin\.com$/i.test(url.hostname)) continue;
+    const jobsAddress = /^\/(?:company\/[^/]+\/jobs|jobs)(?:\/|$)/i.test(url.pathname);
+    const applyLabel = /\b(?:apply|openings?|vacanc(?:y|ies)|positions?|jobs|careers?|hiring|roles)\b/i.test(plain(match[2]));
+    if (jobsAddress || applyLabel) found.add(url.href);
+  }
+  return [...found];
+}
+
 // The Indian cities a careers page names, when it names no other country.
 export function placesOnPage(text = "") {
   if (foreignPlace.test(text)) return "";
@@ -381,9 +401,12 @@ async function readCareers(company, env, spend, now) {
   if (!careersUrl) {
     home = await readPublicPage(company.website, env);
     careersUrl = careersLink(home.html, home.url);
-    if (!careersUrl)
+    if (!careersUrl) {
+      const linkedin = linkedinApplyLinks(home.html, home.url)[0];
       return { status: "no-careers", postings: [], name: poorName(company.name) ? siteName(home.html, home.url) : company.name,
-        note: "The home page has no careers or jobs link." };
+        keep: linkedin ? { linkedin: { link: linkedin, page: home.url } } : {},
+        note: linkedin ? "No careers page; the home page sends applicants to LinkedIn." : "The home page has no careers or jobs link." };
+    }
   }
   let careers;
   try {
@@ -416,9 +439,12 @@ async function readCareers(company, env, spend, now) {
       note: `Jobs are listed on ${ats.provider}; ${board.jobs.length} in our tracks.` };
   }
   const text = plain(careers.html);
+  // Staff may publish this company's LinkedIn jobs with the LinkedIn link.
+  const linkedinLink = linkedinApplyLinks(careers.html, careers.url)[0];
+  const linkedin = linkedinLink ? { link: linkedinLink, page: careers.url } : null;
   const pageHash = await digest(`${READER_VERSION}\n${text}`);
   if (saved.pageHash === pageHash && saved.complete)
-    return { unchanged: true, careersUrl: careers.url, name };
+    return { unchanged: true, careersUrl: careers.url, name, linkedin };
 
   const state = { waiting: null };
   const found = [], others = [];
@@ -461,12 +487,13 @@ async function readCareers(company, env, spend, now) {
     status, careersUrl: careers.url, postings: found, others, name,
     // India places on the page fill in a missing job location.
     places: placesOnPage(text + " " + (home ? plain(home.html) : "")),
-    keep: { pageHash, complete: !state.waiting },
+    keep: { pageHash, complete: !state.waiting, ...(linkedin ? { linkedin } : {}) },
     nextCheckIn: state.waiting === "limit" ? indiaDayStart(now) + DAY + 30 * 60_000 - now : undefined,
     note: state.waiting === "limit"
       ? "Today's AI reading limit was reached before this page was read. It is read again tomorrow."
       : state.waiting === "busy" ? "The AI could not read the page just now. It is tried again next hour."
-      : `${found.length} ${found.length === 1 ? "vacancy" : "vacancies"} in our tracks.${seen}`,
+      : `${found.length} ${found.length === 1 ? "vacancy" : "vacancies"} in our tracks.${seen}` +
+        (linkedin ? " The page sends applicants to LinkedIn." : ""),
   };
 }
 
@@ -512,9 +539,11 @@ export async function checkCompanies(db, env, { limit = 40, now = Date.now() } =
     if (result.unchanged) {
       // Same page as at the last full read: nothing new to read.
       counts.unchanged++;
+      const { linkedin: _, ...rest } = saved;
       await db.prepare("UPDATE companies SET name=?,checked_at=?,next_check_at=?,payload=? WHERE id=?")
         .bind(name, Date.now(), now + (RECHECK[company.status] || DAY),
-          JSON.stringify({ ...saved, unchangedSince: saved.unchangedSince || now }), company.id).run();
+          JSON.stringify({ ...rest, ...(result.linkedin ? { linkedin: result.linkedin } : {}), unchangedSince: saved.unchangedSince || now }),
+          company.id).run();
       continue;
     }
     counts.pagesRead += result.pagesRead || 0;

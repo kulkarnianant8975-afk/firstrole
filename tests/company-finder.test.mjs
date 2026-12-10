@@ -327,3 +327,48 @@ test("a saved careers page that has gone is found again from the home page", asy
   assert.equal(counts.published, 1);
   assert.equal(d.sql.prepare("SELECT careers_url FROM companies").get().careers_url, "https://moved.example/join-us");
 });
+
+test("a careers page that sends applicants to LinkedIn is recognised; a footer icon is not", async () => {
+  const { linkedinApplyLinks } = await import("../server/company-finder.mjs");
+  const base = "https://kizora.example/careers";
+  assert.deepEqual(linkedinApplyLinks('<a href="https://www.linkedin.com/company/kizora/jobs/">See our openings</a>', base),
+    ["https://www.linkedin.com/company/kizora/jobs/"]);
+  assert.deepEqual(linkedinApplyLinks('<a href="https://www.linkedin.com/company/kizora/">Apply on LinkedIn</a>', base),
+    ["https://www.linkedin.com/company/kizora/"]);
+  assert.deepEqual(linkedinApplyLinks('<a href="https://www.linkedin.com/company/kizora/"><svg></svg></a><a href="https://www.linkedin.com/company/kizora/">Follow us</a>', base), []);
+});
+
+test("the company finder records that a careers page sends applicants to LinkedIn", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Kizora Software", "https://kizora.example/", "https://kizora.example/careers", "search", "new", 0, 0, "{}");
+  const page = `<h1>Careers</h1><p>${"We build data products in Pune for clients across India. ".repeat(10)}</p>
+    <a href="https://www.linkedin.com/company/kizora/jobs/">View open positions on LinkedIn</a>`;
+  t.mock.method(globalThis, "fetch", async (input) => String(input) === "https://kizora.example/careers"
+    ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 }));
+  await checkCompanies(d, {});
+  const saved = JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload);
+  assert.deepEqual(saved.linkedin, { link: "https://www.linkedin.com/company/kizora/jobs/", page: "https://kizora.example/careers" });
+  assert.match(saved.note, /sends applicants to LinkedIn/);
+});
+
+test("a page read before LinkedIn routes were noticed gets its route on the next plain read, without the AI", async (t) => {
+  const d = db();
+  const page = `<h1>Careers</h1><p>${"We build data products in Pune for clients across India. ".repeat(10)}</p>
+    <a href="https://www.linkedin.com/company/kizora/jobs/">View open positions on LinkedIn</a>`;
+  const { digest, plain } = await import("../server/policy.mjs");
+  // Stored as fully read by the earlier reader, with no route.
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)").run("co1", "Kizora Software", "https://kizora.example/",
+    "https://kizora.example/careers", "search", "no-jobs", 0, 0, JSON.stringify({ pageHash: await digest(`2\n${plain(page)}`), complete: true }));
+  let ai = 0;
+  t.mock.method(globalThis, "fetch", async (input) => {
+    if (String(input).includes("googleapis")) ai++;
+    return String(input) === "https://kizora.example/careers"
+      ? new Response(page, { headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 });
+  });
+  const counts = await checkCompanies(d, { GEMINI_API_KEY: "g" });
+  assert.equal(counts.unchanged, 1);
+  assert.equal(ai, 0);
+  assert.deepEqual(JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload).linkedin,
+    { link: "https://www.linkedin.com/company/kizora/jobs/", page: "https://kizora.example/careers" });
+});

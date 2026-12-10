@@ -312,3 +312,18 @@ test("a company's history ('more than 200 years of experience') is not a require
   assert.equal(experienceConflict(text), null);
   assert.equal(requiredYears("Minimum 3 years of experience in Java."), 3);
 });
+
+test("a staff-checked LinkedIn job is shown with the LinkedIn link only when the company's own page sends applicants there", async () => {
+  const { studentApplyUrl } = await import("../server/policy.mjs");
+  const viaLinkedIn = { ...lead(), companyApplyUrl: undefined, applyRoute: "linkedin",
+    companyCareersUrl: "https://examplestartup.in/careers" };
+  assert.equal(assess(viaLinkedIn, now).status, "verified");
+  assert.match(assess(viaLinkedIn, now).reason, /through LinkedIn/);
+  assert.equal(studentApplyUrl({ ...viaLinkedIn, status: "verified" }), "https://www.linkedin.com/jobs/view/123/");
+  // The proof page must be the company's own; the job must be a LinkedIn job.
+  assert.equal(assess({ ...viaLinkedIn, companyCareersUrl: "https://www.linkedin.com/company/example/jobs/" }, now).status, "review");
+  assert.equal(assess({ ...viaLinkedIn, discoveryUrl: "https://www.naukri.com/job-listings-software-engineer-1" }, now).status, "review");
+  // The company route still gives the company's own link.
+  assert.equal(studentApplyUrl(lead()), "https://examplestartup.in/careers/software-engineer");
+  assert.equal(studentApplyUrl({ ...lead(), companyApplyUrl: undefined }), null);
+});

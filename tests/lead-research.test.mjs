@@ -231,3 +231,24 @@ test("company websites in the research search results are handed to the company 
   await researchLeads(d, env, { onEmployerSite: (company, url) => sites.push([company, url]) });
   assert.deepEqual(sites, [["Example Startup", "https://www.examplestartup.in/about"]]);
 });
+
+test("a LinkedIn lead from a company that takes applications on LinkedIn goes to staff without a paid search", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)").run("co1", "Example Startup", "https://examplestartup.in/",
+    "https://examplestartup.in/careers", "search", "no-jobs", 0, Date.now() + 86400000,
+    JSON.stringify({ linkedin: { link: "https://www.linkedin.com/company/examplestartup/jobs/", page: "https://examplestartup.in/careers" } }));
+  lead(d, { id: "r1", title: "Junior Software Developer", company: "Example Startup",
+    discoveryUrl: "https://www.linkedin.com/jobs/view/101/" });
+  lead(d, { id: "r2", title: "Junior Software Developer", company: "Other Labs",
+    discoveryUrl: "https://www.linkedin.com/jobs/view/102/" });
+  const searches = web(t, [], {});
+  // No search budget left today: the LinkedIn-route lead is still settled.
+  const counts = await researchLeads(d, { ...env, FIRSTROLE_RESEARCH_SEARCHES_PER_DAY: "0" });
+  assert.equal(counts.linkedinRoute, 1);
+  assert.equal(searches.length, 0);
+  const routed = row(d, "r1");
+  assert.equal(routed.research.outcome, "not-found");
+  assert.equal(routed.research.companyCareersUrl, "https://examplestartup.in/careers");
+  assert.match(routed.research.note, /sends applicants to LinkedIn/);
+  assert.equal(row(d, "r2").research, undefined);
+});

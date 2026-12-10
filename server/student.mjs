@@ -1,6 +1,6 @@
 // Student-side records: the application tracker and the resume file. Every
 // record belongs to the signed-in student and is never shown to anyone else.
-import { visible } from "./policy.mjs";
+import { visible, studentApplyUrl } from "./policy.mjs";
 
 export const STAGES = ["saved", "applied", "interview", "offer", "rejected"];
 export const MAX_RESUME_BYTES = 2 * 1024 * 1024;
@@ -55,7 +55,7 @@ export async function handleStudent(request, env, { db, owner, path }) {
       record = {
         job: {
           title: job.title, company: job.company, location: job.location, track: job.track,
-          applyUrl: job.officialUrl || job.companyApplyUrl || null,
+          applyUrl: studentApplyUrl(job),
         },
         history: [],
       };

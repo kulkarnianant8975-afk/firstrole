@@ -1812,6 +1812,19 @@ h1 {
 }
 .review-controls .lead-track input[aria-invalid="true"] { border-color: #b4532a; }
 .review-controls .lead-track small { font-weight: 400; }
+.review-controls .lead-route {
+  margin: 10px 0 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 6px;
+}
+.review-controls .lead-route legend {
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
 .review-controls select {
   font: inherit;
   font-weight: 400;

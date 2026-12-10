@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -11,9 +11,9 @@ import {
 } from "./providers.mjs";
 import { recheckOfficialPage } from "./lead-research.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
-import { companyStats } from "./company-finder.mjs";
+import { companyStats, linkedinApplyLinks } from "./company-finder.mjs";
 import { aiConfigured, aiProviders } from "./ai-reader.mjs";
-import { browserConfigured } from "./page-reader.mjs";
+import { browserConfigured, readPublicPage } from "./page-reader.mjs";
 import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./student.mjs";
 import { alertsConfigured } from "./job-alerts.mjs";
 import { recordStudent, listStudents, registrationNoticesConfigured } from "./registrations.mjs";
@@ -729,14 +729,38 @@ export async function handleAPI(request, env) {
           throw err("Choose the track this job belongs to.");
         if (!validHTTPS(old.discoveryUrl))
           throw err("This lead has no working job link to check.", 409);
-        // Students apply on the company's own page, never through a job site.
-        if (!companyLink(body.companyApplyUrl))
-          throw err("Paste the job's link on the company's own website (not LinkedIn, Naukri or another job site).");
+        // Students apply on the company's own page; on LinkedIn only when the
+        // company's own careers page sends applicants there.
+        let route;
+        if (body.route === "linkedin") {
+          if (!linkedInJobUrl(old.discoveryUrl))
+            throw err("Only a LinkedIn job can be published with the LinkedIn route.", 409);
+          if (!companyLink(body.companyCareersUrl))
+            throw err("Paste the company's own careers page (not LinkedIn or another job site).");
+          let page = null;
+          try {
+            page = await readPublicPage(body.companyCareersUrl, env, { render: "never" });
+          } catch {
+            /* The site refuses automated reading: the staff member's word is recorded instead. */
+          }
+          const links = page ? linkedinApplyLinks(page.html, page.url) : [];
+          if (page && !links.length)
+            throw err("That page does not send applicants to LinkedIn. Paste the company page with the LinkedIn jobs or apply link.", 409);
+          if (!page && body.linkedinConfirmed !== true)
+            throw err("We could not open that page. Tick the box if you saw it send applicants to LinkedIn.", 409);
+          route = { applyRoute: "linkedin", companyCareersUrl: new URL(body.companyCareersUrl).href, companyApplyUrl: undefined,
+            linkedinRouteCheck: page ? { by: "agent", link: links[0], at: Date.now() } : { by: owner, at: Date.now() } };
+        } else {
+          if (!companyLink(body.companyApplyUrl))
+            throw err("Paste the job's link on the company's own website (not LinkedIn, Naukri or another job site).");
+          route = { applyRoute: "company", companyApplyUrl: new URL(body.companyApplyUrl).href,
+            companyCareersUrl: undefined, linkedinRouteCheck: undefined };
+        }
         const now = Date.now();
         fresh = {
           ...old,
+          ...route,
           track: body.track,
-          companyApplyUrl: new URL(body.companyApplyUrl).href,
           reviewTier: "staff-checked",
           leadChecks: {
             linkOpen: checks.linkOpen === true,

@@ -7,7 +7,8 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle } from "./policy.mjs";
+import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
+  linkedInJobUrl } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -313,7 +314,14 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
   if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
   const queue = (await researchQueue(db, now, env)).slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
-    errors: 0, searches: 0, aiReads: 0, freeReads: 0, deferred: 0 };
+    errors: 0, searches: 0, aiReads: 0, freeReads: 0, deferred: 0, linkedinRoute: 0 };
+  // Companies whose own careers page sends applicants to LinkedIn (found by the
+  // company finder). Their LinkedIn jobs are on no other site, so no search is spent.
+  const routes = (await db.prepare(`SELECT website, payload FROM companies
+    WHERE json_extract(payload,'$.linkedin.page') IS NOT NULL`).bind().all()).results
+    .map((row) => ({ website: row.website, ...JSON.parse(row.payload).linkedin }));
+  const routeFor = (lead) => knownCompany(lead.company) && linkedInJobUrl(lead.discoveryUrl)
+    ? routes.find((route) => isEmployerPage(route.website, lead.company)) : null;
   let budgetUsed = false;
   const spend = async (kind, query) => {
     if (kind === "research" && budgetUsed) return false;
@@ -330,7 +338,14 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
   async function settle(group) {
     const [{ lead: first }] = group;
     let found;
-    try {
+    const route = routeFor(first);
+    if (route) {
+      counts.linkedinRoute += group.length;
+      found = { outcome: "not-found", companyCareersUrl: route.page,
+        reason: `${first.company}'s own careers page (${new URL(route.page).hostname.replace(/^www\./, "")}) sends applicants ` +
+          "to LinkedIn, so this job is only on LinkedIn. Open it there; if freshers can apply, approve it with " +
+          "\"The company takes applications through LinkedIn\"." };
+    } else try {
       found = await researchLead(first, env, spend);
     } catch (error) {
       found = { outcome: "error", reason: "Research failed: " + error.message };
@@ -351,6 +366,7 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     const research = {
       checkedAt: Date.now(), outcome: found.outcome, query: found.query,
       evidenceUrl: found.evidenceUrl, evidenceText: found.evidenceText, note: found.reason,
+      companyCareersUrl: found.companyCareersUrl,
     };
     if (found.outcome === "official") {
       let job = { ...found.job, research };
@@ -383,10 +399,16 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     else if (found.outcome === "not-found") counts.notFound += group.length;
   }
 
-  // Pages and searches are network waits, so a few leads run side by side.
+  // Pages and searches are network waits, so a few leads run side by side. Once the
+  // day's searches are used up, only leads that need no search are settled.
+  let skipped = 0;
   await Promise.all(Array.from({ length: concurrency }, async () => {
-    while (queue.length && !budgetUsed) await settle(queue.shift());
+    while (queue.length) {
+      const group = queue.shift();
+      if (budgetUsed && !routeFor(group[0].lead)) skipped += group.length;
+      else await settle(group);
+    }
   }));
-  counts.waiting = queue.reduce((total, group) => total + group.length, 0) + counts.deferred;
+  counts.waiting = skipped + counts.deferred;
   return counts;
 }

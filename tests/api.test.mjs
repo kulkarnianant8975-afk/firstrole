@@ -632,3 +632,63 @@ test("paid students can look up people at one company a day and never see contac
   assert.equal(JSON.stringify(state.referrals).includes("mutuals"), false);
   assert.equal(typeof state.trust.blockedThisWeek, "number");
 });
+
+test("a LinkedIn lead gets the LinkedIn link only when the company's own careers page sends applicants there", async (t) => {
+  const d = db();
+  const lead = { id: "lead-2", title: "Junior Software Developer", company: "Example Startup", track: null,
+    description: "Junior Software Developer Example Startup Pune", discoveryUrl: "https://www.linkedin.com/jobs/view/456/",
+    source: "www.linkedin.com", location: "Pune", official: false, active: false, status: "review", checkedAt: Date.now() - 1000 };
+  const naukri = { ...lead, id: "lead-3", discoveryUrl: "https://www.naukri.com/job-listings-junior-software-developer-1" };
+  for (const job of [lead, naukri]) d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner" };
+  subscribe(d, "student");
+  const pages = {
+    "https://examplestartup.in/careers": '<h1>Careers</h1><a href="https://www.linkedin.com/company/examplestartup/jobs/">Open positions</a>',
+    "https://examplestartup.in/about": '<h1>About</h1><a href="https://www.linkedin.com/company/examplestartup/">Follow us</a>',
+  };
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) return new Response("", { status: 404 });
+    if (pages[url] !== undefined) return new Response(pages[url], { headers: { "content-type": "text/html" } });
+    return new Response("refused", { status: 403 });
+  });
+  const checks = { linkOpen: true, companyReal: true, fresher: true, india: true };
+  const ask = (id, body) => handleAPI(req(`/jobs/${id}/approve-lead`, { track: "Software Engineer", checks, route: "linkedin", ...body }), env);
+  // Only a LinkedIn job can take this route.
+  assert.equal((await ask("lead-3", { companyCareersUrl: "https://examplestartup.in/careers", linkedinConfirmed: true })).status, 409);
+  // The proof must be the company's own page, and it must link to LinkedIn jobs or applying.
+  assert.equal((await ask("lead-2", { companyCareersUrl: "https://www.linkedin.com/company/examplestartup/jobs/", linkedinConfirmed: true })).status, 400);
+  assert.equal((await ask("lead-2", { companyCareersUrl: "https://examplestartup.in/about", linkedinConfirmed: true })).status, 409);
+  // A page that refuses to be read needs the staff member's word.
+  assert.equal((await ask("lead-2", { companyCareersUrl: "https://blocked.example/careers" })).status, 409);
+  const byStaff = await (await ask("lead-2", { companyCareersUrl: "https://blocked.example/careers", linkedinConfirmed: true })).json();
+  assert.equal(byStaff.linkedinRouteCheck.by, "owner");
+
+  const approved = await (await ask("lead-2", { companyCareersUrl: "https://examplestartup.in/careers", linkedinConfirmed: true })).json();
+  assert.equal(approved.status, "verified");
+  assert.equal(approved.applyRoute, "linkedin");
+  assert.equal(approved.companyCareersUrl, "https://examplestartup.in/careers");
+  assert.deepEqual([approved.linkedinRouteCheck.by, approved.linkedinRouteCheck.link], ["agent", "https://www.linkedin.com/company/examplestartup/jobs/"]);
+  const student = await (await handleAPI(req("/state", undefined, "student"), env)).json();
+  assert.deepEqual(student.jobs.map((j) => [j.id, j.applyRoute]), [["lead-2", "linkedin"]]);
+
+  // Switching back to the company route clears the LinkedIn route.
+  const company = await (await handleAPI(req("/jobs/lead-2/approve-lead", { track: "Software Engineer", checks,
+    route: "company", companyApplyUrl: "https://examplestartup.in/careers/junior-software-developer" }), env)).json();
+  assert.deepEqual([company.applyRoute, company.companyCareersUrl, company.status], ["company", undefined, "verified"]);
+});
+
+test("students' apply links follow one rule on the server and in the app", async () => {
+  const { studentApplyUrl } = await import("../server/policy.mjs");
+  const { applyLink } = await import("../src/student/shared.js");
+  const base = { reviewTier: "staff-checked", discoveryUrl: "https://www.linkedin.com/jobs/view/9/" };
+  for (const job of [
+    { officialUrl: "https://kizora.example/careers#python-developer" },
+    { ...base, companyApplyUrl: "https://kizora.example/careers/python" },
+    { ...base, applyRoute: "linkedin", companyCareersUrl: "https://kizora.example/careers" },
+    { ...base, applyRoute: "linkedin", discoveryUrl: "https://www.naukri.com/job-listings-x-1" },
+    { ...base },
+    { discoveryUrl: "https://www.linkedin.com/jobs/view/9/" },
+  ])
+    assert.equal(applyLink(job), studentApplyUrl(job), JSON.stringify(job));
+});

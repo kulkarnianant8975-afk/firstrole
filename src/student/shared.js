@@ -46,8 +46,20 @@ export function ago(time) {
 }
 
 export const staffChecked = (job) => job.reviewTier === "staff-checked";
-// Students always apply on the company's own page, never through a job site.
-export const applyLink = (job) => safeLink(job.officialUrl) || (staffChecked(job) ? safeLink(job.companyApplyUrl) : null);
+// A LinkedIn job page: https://www.linkedin.com/jobs/view/123/
+const linkedInJob = (url) => {
+  const link = safeLink(url);
+  return Boolean(link) && /^(?:www\.)?linkedin\.com$/i.test(new URL(link).hostname) && /^\/jobs\/view\/\d+\/?$/.test(new URL(link).pathname);
+};
+// True when the company's own careers page sends applicants to LinkedIn.
+export const viaLinkedIn = (job) => staffChecked(job) && job.applyRoute === "linkedin" && linkedInJob(job.discoveryUrl);
+// Same rule as studentApplyUrl in server/policy.mjs: the employer's own page, or for
+// a job checked by staff the company's link (LinkedIn only when the company's own
+// careers page sends applicants there).
+export const applyLink = (job) => safeLink(job.officialUrl) ||
+  (!staffChecked(job) ? null : job.applyRoute === "linkedin" ? (viaLinkedIn(job) ? safeLink(job.discoveryUrl) : null)
+    : safeLink(job.companyApplyUrl));
+export const applySiteName = (job) => viaLinkedIn(job) ? "LinkedIn" : hostOf(applyLink(job)) || "the employer's site";
 export const experienceLabel = (job) =>
   staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher · 0–1 yrs" : "Fresher";
 export const isRemote = (job) => /\bremote\b/i.test(`${job.location || ""} ${job.mode || ""}`);
