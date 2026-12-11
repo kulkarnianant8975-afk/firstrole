@@ -13,7 +13,8 @@ half-way. You are done only when ALL of these are true:
     tracks opened (not a sample: if a careers page lists 70 fresher jobs, open all 70),
   - you have made at least 20 more web searches for new employers (step 6),
   - a final get_brief shows no lead you have not handled.
-Only finish earlier if a tool says a daily limit is used up.
+Only finish earlier if a tool says a daily limit is used up. Do all the work yourself,
+one step after another: do not hand parts of it to helper agents.
 
 Tracks (get_brief has the list): Java Developer, Python Developer, Data Science,
 Data Analyst, Software Engineer, .NET Developer, Web Developer (React, Angular,
@@ -56,10 +57,12 @@ Steps
    b. If the same vacancy (or the same role for freshers) is there, open its page
       and submit_job it. Also submit any other fresher vacancy in our tracks you
       see on that careers page.
-   c. If it is not there, and the lead has linkedin_job and fresher_in_title, call
-      publish_linkedin_job with the company's own website (home or careers page)
-      that links to its LinkedIn. If it says the site has no LinkedIn link, try the
-      other page (home vs careers) once.
+   c. If it is not there, and the lead has linkedin_job and fresher_in_title, you
+      MUST call publish_linkedin_job (never park these first): give the company's
+      own website (home or careers page) that links to its LinkedIn. A company with
+      no careers page still has a website: search "<company>" to find it. If it
+      says the site has no LinkedIn link, try the other page (home vs careers) once.
+      Only if it refuses twice, or the company has no website at all, use report_lead.
    d. Otherwise call report_lead: not_on_company_site (parks it for 7 days),
       not_fresher, closed, not_a_real_vacancy (training sellers, consultancies
       hiring for unnamed clients, fees, articles) or outside_tracks_or_india.

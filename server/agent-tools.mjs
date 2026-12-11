@@ -108,6 +108,8 @@ export async function getBrief(db, env, now = Date.now()) {
       job_id: job.id, company: job.company, title: job.title, track, location: job.location,
       seen_on: job.source || job.discoveryUrl, ...(linkedInJobUrl(job.discoveryUrl) ? { linkedin_job: true } : {}),
       ...(fresher ? { fresher_in_title: true } : {}), ...(big ? { large_employer: true } : {}),
+      ...(fresher && linkedInJobUrl(job.discoveryUrl)
+        ? { if_not_on_company_site: "publish_linkedin_job with the company's own website (do not park it)" } : {}),
     })),
     already_submitted_last_14_days: submitted.map((job) => ({ url: job.officialUrl, outcome: outcomeOf(job), reason: job.reason })),
   };
@@ -318,7 +320,18 @@ export async function reportLead(db, input, now = Date.now()) {
     ? { ...old, status: "rejected", agentTried: tried, reason: "Research agent: " + LEAD_OUTCOMES[outcome] + " " + note }
     : { ...old, agentTried: tried };
   await replace(db, job, row.payload);
-  return { outcome: LEAD_OUTCOMES[outcome] ? "lead_closed" : "lead_parked_for_7_days", job_id: job.id };
+  // The same job often arrives again from another alert: it gets the same outcome.
+  const twins = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE status='review' AND id<>?
+    AND json_extract(payload,'$.company')=?`).bind(old.id, old.company || "").all()).results
+    .filter((other) => { const twin = decode(other); return !twin.official && leadKey(twin) === leadKey(old); });
+  for (const other of twins) {
+    const twin = decode(other);
+    await db.prepare("UPDATE jobs SET status=?,payload=? WHERE id=? AND payload=?")
+      .bind(job.status, JSON.stringify({ ...twin, status: job.status, agentTried: tried, ...(LEAD_OUTCOMES[outcome] ? { reason: job.reason } : {}) }),
+        other.id, other.payload).run();
+  }
+  return { outcome: LEAD_OUTCOMES[outcome] ? "lead_closed" : "lead_parked_for_7_days", job_id: job.id,
+    ...(twins.length ? { duplicates_handled: twins.length } : {}) };
 }
 
 // A LinkedIn job from a job alert whose company has no own job page. It is

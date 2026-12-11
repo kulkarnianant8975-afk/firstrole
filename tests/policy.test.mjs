@@ -387,3 +387,12 @@ test("framework and data-analyst titles map to our tracks; other stacks do not",
   assert.equal(roleFor("Business Analyst", "requirements gathering"), null);
   assert.equal(roleFor("Associate Software Engineer", "Salesforce Apex"), null);
 });
+
+test("one opening for freshers and experienced alike is not a fresher job, however it is spelt", async () => {
+  const { experienceConflict } = await import("../server/policy.mjs");
+  for (const text of ["We are looking for Freshers / Expereinced candidates.", "Freshers or experienced can apply.",
+    "Experienced & Freshers welcome.", "Freshers and experienced professionals"])
+    assert.match(experienceConflict(text) || "", /freshers and experienced/, text);
+  for (const text of ["Freshers can apply. No experience needed.", "Freshers welcome; experience with Git is a plus."])
+    assert.equal(experienceConflict(text), null, text);
+});

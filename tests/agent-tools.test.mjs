@@ -184,7 +184,11 @@ test("the brief lists leads in our tracks, fresher titles and smaller companies 
   assert.equal(brief.leads_to_find_on_company_sites[1].large_employer, true);
   assert.equal((await call(env, "report_lead", { job_id: "l3", outcome: "maybe", note: "Looked everywhere for it." })).error, true);
   assert.equal((await call(env, "report_lead", { job_id: "l3", outcome: "not_on_company_site", note: "Careers page lists no QA role." })).data.outcome, "lead_parked_for_7_days");
-  assert.equal((await call(env, "report_lead", { job_id: "l1", outcome: "not_fresher", note: "Infosys page asks for 2 years." })).data.outcome, "lead_closed");
+  putLead(env, lead("l6", { company: "Infosys", title: "Java Developer - Fresher", checkedAt: Date.now() - 60_000 }));
+  const closed = (await call(env, "report_lead", { job_id: "l1", outcome: "not_fresher", note: "Infosys page asks for 2 years." })).data;
+  assert.equal(closed.outcome, "lead_closed");
+  assert.equal(closed.duplicates_handled, 1);
+  assert.equal(env.DB.sql.prepare("SELECT status FROM jobs WHERE id='l6'").get().status, "rejected");
   brief = (await call(env, "get_brief", {})).data;
   assert.deepEqual(brief.leads_to_find_on_company_sites.map((l) => l.job_id), ["l2"]);
   assert.equal(env.DB.sql.prepare("SELECT status FROM jobs WHERE id='l1'").get().status, "rejected");

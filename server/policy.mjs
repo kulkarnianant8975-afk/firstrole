@@ -214,6 +214,9 @@ export function experienceConflict(text) {
     /\b(?:[1-9]\d?(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d?|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d?\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
   if (numeric.test(t))
     return "Experience requirements or a mixed range need review; hidden from students.";
+  // "Freshers / Experienced" (however it is spelt) is one opening for everyone, not a fresher job.
+  if (/\bfreshers?\s*(?:\/|\bor\b|&|\band\b|,)\s*(?:\w+\s+)?exp[a-z]*\b|\bexp[a-z]*(?:\s+candidates)?\s*(?:\/|\bor\b|&|\band\b|,)\s*freshers?\b/i.test(t))
+    return "Open to freshers and experienced candidates alike; hidden from students.";
   const experienceText = t.replace(
     /\bno\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary)\b/gi,
     "",

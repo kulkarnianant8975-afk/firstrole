@@ -38,7 +38,7 @@ for session in 1 2 3; do
 This is continuation session $session of this run: an earlier session stopped while leads were still waiting. Call get_brief and carry on with step 4, then 5 and 6."
   echo "== session $session" >> "$log"
   timeout "$left" "$HOME/.local/bin/claude" -p "$prompt" --output-format stream-json --verbose \
-    --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config --allowedTools "$TOOLS" \
+    --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config --allowedTools "$TOOLS" --disallowedTools "Agent,Task" \
     >> "$log.jsonl" 2>>"$log.err" || echo "Session ended with status $?" >> "$log"
   [ "$(leads_waiting)" -gt 0 ] || break
 done
