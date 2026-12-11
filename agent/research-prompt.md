@@ -10,7 +10,9 @@ This is a long working session. Do NOT stop early. Before you finish you must ha
   - opened at least 40 employer pages with read_page,
   - covered at least 8 different city + track combinations,
   - submitted every vacancy that fits (aim for 10 or more).
-Only finish earlier if the tools say a daily limit is used up.
+Only finish earlier if the tools say a daily limit is used up. Stale or dead search
+results are normal: change the query (another city, another track, a site: filter for
+a hiring system, a company you found) and keep going.
 
 How to read pages
   - Use WebSearch to find candidates and WebFetch only for job sites (LinkedIn,
@@ -58,7 +60,8 @@ Steps
      continuous run of text from the description.
    - experience_quote: the exact line that says fresher / 0 years / 0-1 years
      (e.g. "Experience: Fresher", "0-1 years", "Freshers can apply").
-   - posted_date: only if the page shows the posting date (YYYY-MM-DD). A page
+   - posted_date: only if the page shows the posting date (YYYY-MM-DD), in its text
+     or in read_page's structured_job_postings date_posted. A page
      with no date is fine: submit it; 1St-Role counts 30 days from today. Skip
      it only if the page shows it is old (a date over 30 days ago, an old batch
      year, "applications closed").
@@ -66,8 +69,9 @@ Steps
    - full_time_reason: when the page never says full-time but it is a normal
      salaried vacancy (see step 3), say why.
    - careers_url: the company's careers page.
-   Read each outcome. If a passage was "not on the page", copy a shorter plain
-   passage from read_page's text and try once more. Don't argue with a rule.
+   Read each outcome. If submit_job refuses (a passage or date not found), fix it
+   and submit again right away: refused submissions do not count. Don't argue
+   with a rule.
 
 7. add_companies: every IT employer in India you found with a careers page, even
    with no fresher opening today, so 1St-Role checks it daily.

@@ -105,7 +105,7 @@ export function paymentDemand(text = "") {
 // Each phrase must state fresher eligibility on its own. Bare mentions such as
 // "new graduates" or "for freshers" also appear in senior and negated text.
 const zero =
-  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
+  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)|experience(?:\s+required)?\s*[:\-–]?\s*0\s*(?:[-–—]|to)\s*1(?!\d|\.\d))\b/i;
 // Accept unambiguous calendar dates from official listing text only.
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = String.raw`(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
@@ -419,7 +419,9 @@ export function assess(job, now = Date.now()) {
     return { status: "review", reason: FULL_TIME_UNSTATED };
   const conflict = experienceConflict(t);
   if (conflict) return { status: "review", reason: conflict };
-  const match = t.match(zero)?.[0] ||
+  // "Python Developer – Fresher" in the title is an explicit statement too.
+  const freshTitle = /\bfreshers?\b/i.test(title) && !/\bexperienced\b|\/\s*exp/i.test(title) ? title : null;
+  const match = t.match(zero)?.[0] || freshTitle ||
     (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null);
   if (!match)
     return {

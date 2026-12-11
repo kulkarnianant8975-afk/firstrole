@@ -73,7 +73,7 @@ test("the agent's job is verified on the page and published without a person", a
   assert.equal(brief.data.live_jobs.length, 1);
   assert.equal(brief.data.already_submitted_last_14_days[0].outcome, "published");
   // The same address is not read again the same day.
-  assert.match((await call(env, "submit_job", job())).data, /already submitted/);
+  assert.equal((await call(env, "submit_job", job())).data.outcome, "already_submitted");
   // The agent can take it down.
   assert.equal((await call(env, "remove_job", { job_id: r.data.job_id, reason: "The page now says the position is filled." })).data.outcome, "removed");
   assert.equal((await call(env, "list_jobs", { status: "live" })).data.length, 0);
@@ -149,4 +149,18 @@ test("text copied from read_page is accepted by submit_job, even on a page with 
   const { assess } = await import("../server/policy.mjs");
   const later = stored.firstFoundAt + 31 * 86400000;
   assert.match(assess({ ...stored, checkedAt: later }, later).reason, /no posted date/);
+});
+
+test("a refused submission can be corrected at once, and a structured posting date counts", async (t) => {
+  const url = "https://structured.example/jobs/django";
+  const posted = daysAgo(3);
+  const html = `<html><head><script type="application/ld+json">${JSON.stringify({ "@type": "JobPosting", title: "Django Developer (Fresher)", datePosted: posted, description: "x" })}</script></head>
+    <body><h1>Django Developer (Fresher)</h1><p>Pune, Maharashtra. Full-time.</p><p>${body}</p></body></html>`;
+  const env = setup(t, { [url]: html });
+  const base = job({ url, title: "Django Developer", experience_quote: "This role is open to freshers: 0–1 years of experience." });
+  assert.match((await call(env, "submit_job", { ...base, posted_date: daysAgo(9) })).data, /does not show the date/);
+  const r = await call(env, "submit_job", { ...base, posted_date: posted });
+  assert.equal(r.error, false, r.data);
+  assert.equal(r.data.posted, posted);
+  assert.equal((await call(env, "submit_job", base)).data.outcome, "already_submitted");
 });

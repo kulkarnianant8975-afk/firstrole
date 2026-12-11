@@ -3,7 +3,7 @@
 // address and the passages it copied. 1St-Role then reads the page twice on its
 // own, checks that every passage and date is really there, and applies the same
 // fixed rules as for every other job. The agent decides; the rules still gate.
-import { assess, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible,
+import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible,
   TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld } from "./policy.mjs";
 import { officialJob, recheckOfficialPage, squash } from "./lead-research.mjs";
 import { jobObjects } from "./lead-intake.mjs";
@@ -96,9 +96,13 @@ export async function submitJob(db, env, input, now = Date.now()) {
   if (excerpt.length < MIN_EXCERPT) fail(`description_excerpt must be at least ${MIN_EXCERPT} characters copied from the page.`);
   if (!quote) fail("experience_quote is required: the exact sentence that says freshers or 0–1 years can apply.");
   if (postedDate && !/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) fail("posted_date must be YYYY-MM-DD.");
-  const ticket = await spendSearch(db, env, "agent", url, { repeatWithinMs: 20 * 60 * 60 * 1000, now });
-  if (!ticket.ok)
-    fail(ticket.reason === "repeat" ? "This address was already submitted in the last 20 hours." : "Today's submission limit is used up.");
+  // Only a submission 1St-Role stored blocks a repeat: a refused one can be corrected and sent again.
+  const stored = await db.prepare("SELECT status,payload FROM jobs WHERE id=?").bind(await digest(url)).first();
+  const storedJob = stored && JSON.parse(stored.payload);
+  if (storedJob?.foundBy === AGENT && now - storedJob.checkedAt < 20 * 60 * 60 * 1000)
+    return { outcome: "already_submitted", reason: storedJob.reason, job_id: storedJob.id };
+  const ticket = await spendSearch(db, env, "agent", url + " " + now, { now });
+  if (!ticket.ok) fail("Today's submission limit is used up.");
 
   let page;
   try {
@@ -110,11 +114,13 @@ export async function submitJob(db, env, input, now = Date.now()) {
   if (!onPage(pageText, excerpt.slice(0, 600)))
     fail("The first 600 characters of description_excerpt are not on the page as 1St-Role reads it. Copy one continuous passage word for word.");
   if (!onPage(pageText, quote)) fail("experience_quote is not on the page word for word.");
-  if (postedDate && !datesIn(pageText).has(postedDate))
+  const postings = jobObjects(page.html);
+  const structuredDates = new Set(postings.map((item) => String(item.datePosted || "").slice(0, 10)).filter(Boolean));
+  if (postedDate && !datesIn(pageText).has(postedDate) && !structuredDates.has(postedDate))
     fail(`The page does not show the date ${postedDate}. Leave posted_date out if the page gives none.`);
 
   // Structured data from the page wins over the agent's copy.
-  const structured = jobObjects(page.html).find((item) => squash(item.title || "") === squash(title));
+  const structured = postings.find((item) => squash(item.title || "") === squash(title));
   const posting = structured || {
     "@type": "JobPosting", title,
     // The page check reads the description as one passage, so the quote (found
