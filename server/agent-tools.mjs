@@ -60,6 +60,9 @@ export async function getBrief(db, env, now = Date.now()) {
   const submitted = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE json_extract(payload,'$.foundBy')=?
     AND checked_at>=? ORDER BY checked_at DESC LIMIT 200`).bind(AGENT, now - 14 * DAY).all()).results.map(decode);
   const usage = (await searchUsage(db, env, now)).agent;
+  // Employers 1St-Role watches whose careers pages list vacancies in our tracks.
+  const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
+    ORDER BY checked_at DESC LIMIT 80`).all()).results;
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
@@ -77,6 +80,7 @@ export async function getBrief(db, env, now = Date.now()) {
     live_jobs: live.map(brief),
     held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
     held_reasons: reasons,
+    watched_companies_with_openings: watched.map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
     leads_to_find_on_company_sites: leads.slice(0, 40).map((job) => ({
       company: job.company, title: job.title, location: job.location, seen_on: job.source || job.discoveryUrl,
     })),
@@ -99,7 +103,7 @@ export async function submitJob(db, env, input, now = Date.now()) {
   // Only a submission 1St-Role stored blocks a repeat: a refused one can be corrected and sent again.
   const stored = await db.prepare("SELECT status,payload FROM jobs WHERE id=?").bind(await digest(url)).first();
   const storedJob = stored && JSON.parse(stored.payload);
-  if (storedJob?.foundBy === AGENT && now - storedJob.checkedAt < 20 * 60 * 60 * 1000)
+  if (storedJob?.foundBy === AGENT && stored.status !== "rejected" && now - storedJob.checkedAt < 20 * 60 * 60 * 1000)
     return { outcome: "already_submitted", reason: storedJob.reason, job_id: storedJob.id };
   const ticket = await spendSearch(db, env, "agent", url + " " + now, { now });
   if (!ticket.ok) fail("Today's submission limit is used up.");

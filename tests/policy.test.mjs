@@ -368,3 +368,11 @@ test("a job posted more than 30 days ago is hidden even with a later deadline", 
   assert.match(old.reason, /more than 30 days ago/);
   assert.equal(assess({ ...good(), postedDate: daysAgo(30) }, now).status, "verified");
 });
+
+test("framework and data-analyst titles map to our tracks; other stacks do not", () => {
+  assert.equal(roleFor("Django Developer (Fresher)", "Django"), "Python Developer");
+  assert.equal(roleFor("Java Spring Boot Developer (Fresher)", ""), "Java Developer");
+  assert.equal(roleFor("Junior Analyst – Data Process & Automation", "Excel, Python automation, reports."), "Data Analyst");
+  assert.equal(roleFor("Business Analyst", "requirements gathering"), null);
+  assert.equal(roleFor("Associate Software Engineer", "Salesforce Apex"), null);
+});

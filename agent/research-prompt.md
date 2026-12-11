@@ -24,7 +24,8 @@ How to read pages
     follow careers / job links to reach each vacancy's own page.
 
 Steps
-1. Call get_brief. Never resubmit an address listed under already_submitted.
+1. Call get_brief. Do not resubmit addresses under already_submitted whose outcome
+   is published or held; rejected ones may be resubmitted (rules improve).
 
 2. Live jobs: read_page each live job's url. If it is gone, closed, asks for 1+
    years or a fee, or was clearly posted over 30 days ago, call remove_job with
@@ -37,10 +38,15 @@ Steps
    (CTC/salary, "join our team", walk-in for a permanent role) is full-time.
    Give the evidence as the reason.
 
-4. leads_to_find_on_company_sites: for each, WebSearch the company's careers page,
+4. watched_companies_with_openings: these employers' careers pages already list
+   vacancies in our tracks. read_page each careers page, open each Java, Python,
+   Data Analyst or software vacancy, and submit the ones freshers can apply to.
+   This is usually where most jobs come from: work through all of them.
+
+5. leads_to_find_on_company_sites: for each, WebSearch the company's careers page,
    read_page it, find the same vacancy, submit it.
 
-5. New jobs, the main work. Rotate through cities: Pune, Bengaluru, Hyderabad,
+6. New jobs from the web. Rotate through cities: Pune, Bengaluru, Hyderabad,
    Mumbai, Navi Mumbai, Thane, Nashik, Chhatrapati Sambhajinagar (Aurangabad),
    Nagpur, Chennai, Coimbatore, Noida, Gurugram, Delhi, Ahmedabad, Indore, Kochi,
    Thiruvananthapuram, Kolkata, Bhubaneswar, Jaipur, Chandigarh/Mohali, remote India.
@@ -54,7 +60,7 @@ Steps
    Small and mid-size IT companies and startups matter most. When a job site
    shows a good vacancy, find it on the employer's own careers page.
 
-6. submit_job for every vacancy that fits:
+7. submit_job for every vacancy that fits:
    - url: the vacancy's own page (or the careers page that lists it).
    - description_excerpt: 150-1500 characters copied from read_page's text, one
      continuous run of text from the description.
@@ -73,7 +79,7 @@ Steps
    and submit again right away: refused submissions do not count. Don't argue
    with a rule.
 
-7. add_companies: every IT employer in India you found with a careers page, even
+8. add_companies: every IT employer in India you found with a careers page, even
    with no fresher opening today, so 1St-Role checks it daily.
 
 Never submit: internships, apprenticeships, contract/freelance/part-time roles,

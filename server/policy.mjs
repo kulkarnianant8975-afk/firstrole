@@ -59,10 +59,14 @@ export function roleFor(title, description = "") {
     return "Data Science";
   if (/data\s*analyst|business intelligence|analytics analyst/.test(s))
     return "Data Analyst";
+  // "Junior Analyst – Data Process": an analyst title whose work is data tools.
+  if (/\banalyst\b/.test(s) && /\bdata\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|reports?)\b/.test(d))
+    return "Data Analyst";
   if (notDeveloperWork.test(s)) return null;
-  if (/\bpython\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
+  // Django, Flask and FastAPI are Python frameworks; Spring is Java's.
+  if (/\b(?:python|django|flask|fastapi)\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Python Developer";
-  if (/\bjava\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
+  if (/\b(?:java|spring\s*boot)\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Java Developer";
   if (!softwareTitle.test(s)) return null;
   if (!softwareWord.test(s) && !computerWork.test(d)) return null;
