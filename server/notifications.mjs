@@ -2,7 +2,7 @@
 // needs to act on:
 //   jobs     new jobs that match their profile, at most one note a day
 //   tracked  a job they saved but have not applied to is no longer listed
-//   notices  a short notice from the placement team
+//   notices  a short notice from the 1St-Role team
 //   account  a payment problem (always on)
 // Every note is kept in the app for 30 days. Students who turn on browser
 // notifications also get it as a Web Push message: end-to-end encrypted, sent
@@ -10,6 +10,7 @@
 // most three a day, and carrying a title, a short line and an in-app link only.
 import { visible, TRACKS } from "./policy.mjs";
 import { notYetAnnounced, withAnnounced } from "./job-alerts.mjs";
+import { foundingCutoff, openTrial } from "./billing.mjs";
 
 const IST = 330 * 60 * 1000;
 const DAY = 24 * 60 * 60 * 1000;
@@ -148,10 +149,10 @@ export async function handleNotifications(request, env, { db, owner, path }) {
 
 // Students who accepted the current policy and may see jobs.
 async function eligibleStudents(db, env, policyVersion, now) {
-  const trial = env.FIRSTROLE_FREE_TRIAL === "1";
+  // The same rule as the app: founding members, the open trial, or paid time.
   return (await db.prepare(`SELECT s.owner, s.notify, p.payload FROM students s LEFT JOIN preferences p ON p.owner=s.owner
-      WHERE s.accepted_version=? AND (? OR EXISTS(SELECT 1 FROM subscriptions b WHERE b.owner=s.owner AND b.paid_until>?))`)
-    .bind(policyVersion, trial ? 1 : 0, now).all()).results;
+      WHERE s.accepted_version=? AND (? OR s.first_seen<? OR EXISTS(SELECT 1 FROM subscriptions b WHERE b.owner=s.owner AND b.paid_until>?))`)
+    .bind(policyVersion, openTrial(env) ? 1 : 0, foundingCutoff(env), now).all()).results;
 }
 
 function jobLine(jobs) {
@@ -226,7 +227,7 @@ export async function notifyPaymentProblem(db, owner, now = Date.now()) {
 }
 
 // Staff: POST /api/notices. Plain text, an optional https link, an optional
-// role, and at most three notices a day across the institute.
+// role, and at most three notices a day in all.
 export async function sendNotice(db, env, { author, body, policyVersion, now = Date.now() }) {
   const title = clean(body.title, 80);
   const text = clean(body.body, 280);

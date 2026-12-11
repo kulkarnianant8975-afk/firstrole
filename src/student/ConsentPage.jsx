@@ -58,7 +58,7 @@ export default function ConsentPage({ live, api, onAccepted, signOut }) {
             <Eye {...ICON} />
             <div>
               <b>Who sees it</b>
-              <span>You, and the institute's placement staff, so they can help you. Never sold, no ads, no tracking. Only you can open your resume.</span>
+              <span>You, and the 1St-Role team, so they can help you. Never sold, no ads, no tracking. Only you can open your resume.</span>
             </div>
           </li>
           <li>

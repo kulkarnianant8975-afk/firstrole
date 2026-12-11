@@ -243,7 +243,7 @@ function Paywall({ user, subscription, trust, onPaid, onSignOut }) {
         <p>
           {lapsed
             ? `Your subscription ended on ${shortDate(subscription.paidUntil)}. Subscribe again to see verified jobs.`
-            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, checked on the employer's own website or by our placement team."}
+            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, checked on the employer's own website or by the 1St-Role team."}
         </p>
         <ul className="paywall-points">
           <li><Check size={15} /> Only roles that explicitly accept freshers or 0–1 years</li>
@@ -841,10 +841,10 @@ function App() {
           1st-role<span className="brand-dot">.</span>
         </a>
         <div className="workspace">
-          <div className="workspace-avatar">P</div>
+          <div className="workspace-avatar">1</div>
           <div>
-            <b>Devansh Computer Education</b>
-            <span>Placement workspace</span>
+            <b>1St-Role</b>
+            <span>Admin workspace</span>
           </div>
           <span className="workspace-dot" />
         </div>
@@ -914,7 +914,7 @@ function App() {
           <div className="profile">
             <div className="profile-avatar">PI</div>
             <div>
-              <b>{isStaff ? "Institute administrator" : "Student"}</b>
+              <b>{isStaff ? "Administrator" : "Student"}</b>
               <span>{isStaff ? "Staff workspace" : "Student dashboard"}</span>
             </div>
             <Lock size={14} />
@@ -2467,7 +2467,7 @@ function App() {
             </div>
             {staffChecked(selected) ? (
             <div className="detail-section">
-              <h3>Checked by the placement team</h3>
+              <h3>Checked by the 1St-Role team</h3>
               {leadCheckItems.map(([key, label]) => (
                 <div className="check-row" key={key}>
                   {selected.leadChecks?.[key] ? <CheckCircle2 size={17} style={{ color: "var(--green)" }} /> : <Clock size={17} />}
@@ -2596,8 +2596,8 @@ function App() {
                 <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
                   Open the job link above, confirm each point and give the company's own page:
                   the job's page on the company's website, or its careers page when the company
-                  takes applications through LinkedIn. Students see this job marked "Checked by
-                  placement team" for 7 days.
+                  takes applications through LinkedIn. Students see this job marked "Checked by the
+                  1St-Role team" for 7 days.
                 </p>
                 {linkedInLead(selected) && (
                   <fieldset className="lead-route">
@@ -2682,7 +2682,7 @@ function App() {
                         ? !companyPageLink(leadCareers) || !leadLinkedinSeen : !companyPageLink(leadLink))}
                     onClick={() => leadAction(selected, "approve-lead")}
                   >
-                    Publish as checked by placement team
+                    Publish as checked by the 1St-Role team
                   </button>
                 </div>
               </div>
@@ -3031,8 +3031,8 @@ function App() {
             ) : (
               <>
                 <p>
-                  1St-Role is your institute’s workspace for Java, Python, data
-                  science and data analyst opportunities.
+                  1St-Role finds and checks fresher Java, Python, data science
+                  and data analyst openings across India.
                 </p>
                 <ol className="modal-list">
                   <li>
@@ -3053,7 +3053,7 @@ function App() {
                 </ol>
                 <p>
                   {
-                    "Find openings confirmed by the institute and apply through the employer's website."
+                    "Find openings confirmed by 1St-Role and apply through the employer's website."
                   }
                 </p>
               </>
@@ -3163,7 +3163,7 @@ function JobCard({ job, saved, applied, userSkills = [], onSave, onApply, onOpen
       </div>
       <div className={`verified-strip${staffChecked(job) ? " team-checked" : ""}`}>
         <ShieldCheck size={14} />
-        <b>{staffChecked(job) ? "Checked by placement team" : "Verified on company site"}</b>
+        <b>{staffChecked(job) ? "Checked by the 1St-Role team" : "Verified on company site"}</b>
         <span>
           {applied
             ? "Applied"

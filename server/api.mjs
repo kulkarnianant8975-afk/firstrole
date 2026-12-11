@@ -23,7 +23,7 @@ import { POLICY_VERSION } from "./legal.mjs";
 import { agentReport } from "./agent-report.mjs";
 // The same discovery query returns mostly the same results within a day.
 const REPEAT_SEARCH_MS = 20 * 60 * 60 * 1000;
-import { billingConfigured, cancelRenewing, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
+import { billingConfigured, cancelRenewing, freeAccess, handleBilling, monthlyPrice, subscriptionFor } from "./billing.mjs";
 const json = (body, status = 200) =>
   Response.json(body, {
     status,
@@ -491,10 +491,10 @@ export async function handleAPI(request, env) {
       configured: billingConfigured(env),
       priceInr: monthlyPrice(env),
     };
-    // FIRSTROLE_FREE_TRIAL=1 opens everything to every signed-in student.
-    const trial = env.FIRSTROLE_FREE_TRIAL === "1";
-    if (subscription) subscription.trial = trial;
-    const paid = staff || subscription.active || trial;
+    // Founding members never pay; the open trial lasts until payments are configured.
+    const free = staff ? null : await freeAccess(db, env, owner);
+    if (subscription) Object.assign(subscription, free);
+    const paid = staff || subscription.active || free.founding || free.trial;
     if (path === "/api/students" && request.method === "GET") {
       if (!staff) throw err("Staff access is required for this action.", 403);
       return json({ students: await listStudents(db), notices: registrationNoticesConfigured(env),
@@ -652,7 +652,7 @@ export async function handleAPI(request, env) {
         ...(staff ? { coverage } : {}),
         user: {
           name: request.headers.get("oai-authenticated-user-name") ||
-            (staff ? "Institute workspace" : "Student workspace"),
+            (staff ? "Admin workspace" : "Student workspace"),
           ...(request.headers.get("oai-authenticated-user-email")
             ? { email: request.headers.get("oai-authenticated-user-email") }
             : {}),
@@ -790,7 +790,7 @@ export async function handleAPI(request, env) {
         };
       } else {
         if (old.reviewTier !== "staff-checked")
-          throw err("Only jobs checked by the placement team can be withdrawn here.", 409);
+          throw err("Only jobs checked by the 1St-Role team can be withdrawn here.", 409);
         const { reviewTier, leadChecks, staffCheckedAt, ...rest } = old;
         fresh = { ...rest, active: false, checkedAt: Date.now() };
       }

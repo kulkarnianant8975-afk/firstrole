@@ -47,7 +47,7 @@ function Evidence({ job }) {
   if (staffChecked(job))
     return (
       <p className="sa-evidence">
-        <ShieldCheck size={14} strokeWidth={1.75} /> Checked by the placement team · posted on {siteName(job.source)}
+        <ShieldCheck size={14} strokeWidth={1.75} /> Checked by the 1St-Role team · posted on {siteName(job.source)}
       </p>
     );
   return (
@@ -303,7 +303,7 @@ function JobPanel({ job, application, prefs, onClose, setStage, live, api, refre
           <div className="sa-check-title"><ShieldCheck {...ICON} /> What we checked</div>
           {staffChecked(job) ? (
             <>
-              <p>A placement team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
+              <p>A 1St-Role team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
               {viaLinkedIn(job) && (
                 <p>
                   {job.company} takes applications through LinkedIn: its own careers page
@@ -763,7 +763,7 @@ function NotificationSettings({ api, tell }) {
   const rows = [
     ["jobs", "New jobs that match my profile", "One note a day at most, after 8 am."],
     ["tracked", "A job I saved is no longer listed", "So you don't spend time on a job that has closed."],
-    ["notices", "Notices from the placement team", "Drives, sessions and deadlines. At most three a day."],
+    ["notices", "Notices from the 1St-Role team", "Drives, sessions and deadlines. At most three a day."],
   ];
   return (
     <section className="sa-card sa-privacy" aria-labelledby="notify-title">
@@ -834,7 +834,7 @@ function PrivacyCard({ live, api, tell, signOut }) {
       <h2 id="privacy-title"><LockKeyhole {...ICON} /> Your data and privacy</h2>
       <p className="sa-note">
         {accepted ? `You accepted the Terms and Privacy Policy on ${new Date(accepted).toLocaleDateString("en-IN", { dateStyle: "medium" })}. ` : ""}
-        Placement staff see your name, email and profile so they can help you. Nothing is sold or used for ads.{" "}
+        The 1St-Role team sees your name, email and profile so they can help you. Nothing is sold or used for ads.{" "}
         <a className="sa-link" href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a> ·{" "}
         <a className="sa-link" href="/terms" target="_blank" rel="noreferrer">Terms</a>
       </p>
@@ -924,7 +924,8 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
             ))}
           </nav>
           <div className="sa-account">
-            {live.subscription?.trial && <span className="sa-flag">Free trial</span>}
+            {live.subscription?.founding ? <span className="sa-flag">Founding member</span>
+              : live.subscription?.trial && <span className="sa-flag">Free trial</span>}
             <NotificationBell live={live} api={api} refresh={refresh} go={go} />
             <button className="sa-avatar" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
               {(live.user?.name || "S").slice(0, 1).toUpperCase()}
@@ -947,7 +948,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
             </h1>
             <p>
               {page === "jobs"
-                ? `${live.jobs.length} fresher ${live.jobs.length === 1 ? "job is" : "jobs are"} open, each checked on the company’s own page or by our placement team.`
+                ? `${live.jobs.length} fresher ${live.jobs.length === 1 ? "job is" : "jobs are"} open, each checked on the company’s own page or by the 1St-Role team.`
                 : page === "tracker"
                   ? `${counts.applied + counts.interview} in progress · ${counts.interview} interviews · ${counts.offer} offers`
                   : "Used to rank jobs for you and to send your daily alerts."}
@@ -975,7 +976,7 @@ export default function StudentApp({ live, api, refresh, signOut, People }) {
         )}
       </main>
       <footer className="sa-footer">
-        <span>1St-Role · Devansh Computer Education</span>
+        <span>1St-Role · Verified fresher jobs</span>
         <nav aria-label="Policies">
           <a href="/terms">Terms</a>
           <a href="/privacy">Privacy</a>

@@ -1,12 +1,14 @@
 // Public policy pages: Privacy, Terms, Refunds and Contact. Students accept
 // POLICY_VERSION before using 1St-Role; change it whenever the Privacy Policy
 // or Terms change in substance, and everyone is asked to accept again.
-// Operator details come from env so the institute can correct them without a
+// Operator details come from env so they can be corrected without a
 // code change.
 
-export const POLICY_VERSION = "2026-12-08.2";
+import { foundingCutoff, monthlyPrice } from "./billing.mjs";
+
+export const POLICY_VERSION = "2026-12-11.1";
 export const BACKUP_DAYS = 30;
-const UPDATED = "8 December 2026";
+const UPDATED = "11 December 2026";
 
 const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -16,7 +18,8 @@ function operator(env = {}) {
     place: env.FIRSTROLE_OPERATOR_ADDRESS || "Parbhani, Maharashtra, India",
     email: env.FIRSTROLE_CONTACT_EMAIL || "kulkarnianant8975@gmail.com",
     grievance: env.FIRSTROLE_GRIEVANCE_OFFICER || "",
-    price: Number(env.FIRSTROLE_PRICE_INR) || 99,
+    price: monthlyPrice(env),
+    foundingBefore: foundingCutoff(env),
   };
 }
 
@@ -47,14 +50,14 @@ responsible for it. Contact: <a href="mailto:${escape(o.email)}">${escape(o.emai
   <li>To sign you in and keep your account separate from everyone else's.</li>
   <li>To show jobs that match your profile, and run your tracker and resume.</li>
   <li>To send the daily job email, only if you turn it on.</li>
-  <li>To let the institute's placement staff help you find a job.</li>
+  <li>To let the 1St-Role team help you with your job search.</li>
   <li>To take the subscription payment, if you subscribe.</li>
 </ul>
 <p>We use your data only for these purposes, and only with your consent, which you give by accepting this policy.</p>
 
 <h2>Notifications</h2>
 <p>We only notify you about four things: new jobs that match your profile (at most once a day), a job you saved that is no
-longer listed, notices from the placement team, and problems with a payment. You can turn off each kind except payment problems
+longer listed, notices from the 1St-Role team, and problems with a payment. You can turn off each kind except payment problems
 in your profile. Notifications are deleted after 30 days.</p>
 <p>Browser notifications are off until you turn them on for a device. They are encrypted from our server to your browser, so the push
 service that delivers them (Google, Apple, Mozilla or Microsoft, depending on your browser) cannot read them. They contain only a
@@ -64,8 +67,8 @@ title, one line and a link into 1St-Role, never your name, email or profile. We 
 <h2>Who can see it</h2>
 <ul>
   <li><b>You.</b> Only you can download your resume.</li>
-  <li><b>Placement staff at ${escape(o.name)}:</b> they see your name, email, profile, when you signed in, and how many jobs you
-    applied to. They use this only to help with placements.</li>
+  <li><b>The 1St-Role team at ${escape(o.name)}:</b> they see your name, email, profile, when you signed in, and how many jobs you
+    applied to. They use this only to help with your job search.</li>
   <li><b>Service providers that work for us:</b> Google (sign-in), Hostinger (the server that stores the data), Resend
     (sends emails, only when email is turned on), Razorpay (payments), and your browser's push service (only if you turn on
     browser notifications). They may use your data only to provide their service to us.</li>
@@ -88,7 +91,7 @@ from our backups within ${BACKUP_DAYS} days. Razorpay keeps its own payment reco
 </ul>
 
 <h2>Security</h2>
-<p>All traffic uses HTTPS. Sign-in sessions are signed and expire. Only staff accounts the institute approves can see the staff
+<p>All traffic uses HTTPS. Sign-in sessions are signed and expire. Only approved 1St-Role staff accounts can see the staff
 pages. Each student can open only their own resume, tracker and notes. Daily backups are kept on the same server. No system is
 perfectly secure. If a breach affects your data, we will tell you and the Data Protection Board as the law requires.</p>
 
@@ -107,7 +110,7 @@ perfectly secure. If a breach affects your data, we will tell you and the Data P
 you agree to follow them.</p>
 
 <h2>What 1St-Role does</h2>
-<p>1St-Role lists jobs for freshers and checks each one on the company's own website, or has placement staff check it.
+<p>1St-Role lists jobs for freshers and checks each one on the company's own website, or has a member of the 1St-Role team check it.
 We show you the sentence we checked. We do not apply for you, and we do not post anything for you.</p>
 
 <h2>No job guarantee</h2>
@@ -135,7 +138,7 @@ If anyone asks you for money for a job, don't pay, and tell us at <a href="mailt
 
 <h2>Subscription</h2>
 <p>1St-Role costs ₹${o.price} per month, paid through Razorpay, and it renews every month until you cancel.
-While a free trial is running, you get full access without paying. Cancelling and refunds are explained in the
+${o.foundingBefore ? `If you joined before ${escape(new Date(o.foundingBefore).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }))}, you are a founding member: you keep full access free and never pay. ` : ""}While a free trial is running, you get full access without paying. Cancelling and refunds are explained in the
 <a href="/refunds">Refund &amp; Cancellation Policy</a>.</p>
 
 <h2>Your content</h2>

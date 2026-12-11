@@ -28,7 +28,24 @@ export function billingConfigured(env) {
 
 export function monthlyPrice(env) {
   const price = Number(env.FIRSTROLE_MONTHLY_PRICE_INR);
-  return Number.isFinite(price) && price > 0 ? price : 99;
+  return Number.isFinite(price) && price > 0 ? price : 49;
+}
+
+// Students who joined before FIRSTROLE_FREE_JOINED_BEFORE (an ISO time) are
+// founding members and never pay. FIRSTROLE_FREE_TRIAL=1 opens everything to
+// everyone else only until payments are configured.
+export function foundingCutoff(env) {
+  const at = Date.parse(env.FIRSTROLE_FREE_JOINED_BEFORE || "");
+  return Number.isFinite(at) ? at : 0;
+}
+export function openTrial(env) {
+  return env.FIRSTROLE_FREE_TRIAL === "1" && !billingConfigured(env);
+}
+export async function freeAccess(db, env, owner) {
+  const cutoff = foundingCutoff(env);
+  const row = cutoff ? await db.prepare("SELECT first_seen FROM students WHERE owner=?").bind(owner).first() : null;
+  const founding = Boolean(row && row.first_seen < cutoff);
+  return { founding, trial: !founding && openTrial(env) };
 }
 
 export async function hmacHex(secret, message) {
@@ -190,7 +207,7 @@ export async function handleBilling(request, env, { owner, path }) {
     if (!row) throw err("Subscription not found.", 404);
     const expected = await hmacHex(env.RAZORPAY_KEY_SECRET, `${paymentId}|${subscriptionId}`);
     if (!sameText(expected, body.razorpay_signature))
-      throw err("Payment could not be verified. If money was deducted, contact the institute.", 400);
+      throw err("Payment could not be verified. If money was deducted, write to 1St-Role support.", 400);
     // The signature proves the first payment. The live status is a bonus; webhooks catch up.
     let entity;
     try {

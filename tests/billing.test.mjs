@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { handleAPI } from "../server/api.mjs";
 import { handleRazorpayWebhook, hmacHex } from "../server/billing.mjs";
+import { notifyNewJobs } from "../server/notifications.mjs";
+import { POLICY_VERSION } from "../server/legal.mjs";
 import { acceptPolicies } from "./consent-helper.mjs";
 
 function db() {
@@ -87,7 +89,7 @@ test("an unpaid student sees only the paywall, never jobs or contacts", async ()
   assert.equal(state.paywall, true);
   assert.equal(state.subscription.active, false);
   assert.equal(state.subscription.configured, true);
-  assert.equal(state.subscription.priceInr, 99);
+  assert.equal(state.subscription.priceInr, 49);
   assert.deepEqual(state.jobs, []);
   assert.deepEqual(state.contacts, []);
   assert.equal((await handleAPI(req("/jobs"), env)).status, 402);
@@ -96,6 +98,35 @@ test("an unpaid student sees only the paywall, never jobs or contacts", async ()
   const staff = await (await handleAPI(req("/state", undefined, "staff"), env)).json();
   assert.equal(staff.paywall, undefined);
   assert.deepEqual(staff.jobs.map((job) => job.id), ["verified"]);
+});
+
+test("founding members stay free; the open trial ends for new students once payments open", async () => {
+  const cutoff = Date.parse("2026-12-11T18:30:00Z");
+  const d = db();
+  withJob(d);
+  d.sql.prepare("UPDATE students SET first_seen=? WHERE owner='student'").run(cutoff - 1);
+  d.sql.prepare("UPDATE students SET first_seen=? WHERE owner='other'").run(cutoff + 1);
+  const open = (owner, env) => handleAPI(req("/state", undefined, owner), env).then((r) => r.json());
+  // Before payments are configured, the trial keeps everyone in.
+  let env = { DB: d, FIRSTROLE_STAFF_IDS: "staff", FIRSTROLE_FREE_TRIAL: "1", FIRSTROLE_FREE_JOINED_BEFORE: "2026-12-11T18:30:00Z" };
+  assert.equal((await open("other", env)).subscription.trial, true);
+  assert.equal((await open("student", env)).subscription.founding, true);
+  // Once Razorpay is configured, a new student must pay; a founding member never does.
+  env = { ...env, ...billing };
+  const founder = await open("student", env);
+  assert.equal(founder.paywall, undefined);
+  assert.deepEqual(founder.jobs.map((job) => job.id), ["verified"]);
+  assert.equal((await handleAPI(req("/jobs", undefined, "student"), env)).status, 200);
+  const newcomer = await open("other", env);
+  assert.equal(newcomer.paywall, true);
+  assert.equal(newcomer.subscription.trial, false);
+  assert.equal((await handleAPI(req("/jobs", undefined, "other"), env)).status, 402);
+  // The daily job note follows the same rule as the app.
+  d.sql.prepare("DELETE FROM students WHERE owner NOT IN ('student','other')").run();
+  const morning = Date.parse("2026-12-14T04:00:00Z");
+  d.sql.prepare("UPDATE jobs SET checked_at=?, payload=json_set(payload,'$.checkedAt',?)").run(morning - 3600_000, morning - 3600_000);
+  assert.equal((await notifyNewJobs(d, env, { now: morning, policyVersion: POLICY_VERSION })).sent, 1);
+  assert.equal(d.sql.prepare("SELECT owner FROM notifications").get().owner, "student");
 });
 
 test("subscriptions stay closed until Razorpay is configured", async () => {
