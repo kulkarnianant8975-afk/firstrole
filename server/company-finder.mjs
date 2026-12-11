@@ -136,11 +136,11 @@ export function siteName(html, url) {
   const labels = new URL(url).hostname.replace(/^www\./, "").split(".");
   const label = labels.length > 2 && ["co", "com", "org", "net"].includes(labels.at(-2)) ? labels.at(-3) : labels.at(-2) || labels[0];
   const named = metaContent(html, "og:site_name") || metaContent(html, "application-name");
-  if (named && named.length <= 60 && !genericName.test(named)) return named;
+  if (named && named.length <= 60 && !genericName.test(named) && !poorName(named)) return named;
   const title = plain(String(html).match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "");
   const compact = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
   const part = title.split(/\s+[|–—-]\s+|\s*\|\s*/).map((piece) => piece.trim())
-    .find((piece) => piece && piece.length <= 60 && compact(piece).includes(compact(label)));
+    .find((piece) => piece && piece.length <= 60 && compact(piece).includes(compact(label)) && !poorName(piece));
   return part || label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -538,7 +538,11 @@ export async function checkCompanies(db, env, { limit = 40, now = Date.now() } =
       result = { status: error instanceof BlockedError ? "blocked" : "error", postings: [], note: error.message };
     }
     counts.checked++;
-    const name = result.name || company.name;
+    const pageName = result.name || company.name;
+    // When the website gives no usable name, the employer its own postings name is better.
+    const name = poorName(pageName)
+      ? (result.postings || []).map((p) => String(p.hiringOrganization?.name || "").trim()).find((n) => n && !poorName(n)) || pageName
+      : pageName;
     if (result.unchanged) {
       // Same page as at the last full read: nothing new to read.
       counts.unchanged++;

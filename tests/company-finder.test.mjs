@@ -381,3 +381,10 @@ test("names taken from page titles are recognised and replaced; real company nam
   for (const name of ["Kizora Software", "Myvirtualdesks", "Tata Consultancy Services", "L&T Technology Services", "Digital Glyde"])
     assert.equal(poorName(name), false, name);
 });
+
+test("a website that calls itself 'Company' gets its name from the domain", async () => {
+  const { siteName } = await import("../server/company-finder.mjs");
+  assert.equal(siteName('<meta property="og:site_name" content="Company"><title>Company</title>', "https://www.syncfusion.com/"), "Syncfusion");
+  assert.equal(siteName('<title>Custom Mobile App &amp; Web Development Company in Coimbatore | Adhocsoftwares</title>',
+    "https://www.adhocsoftwares.com/"), "Adhocsoftwares");
+});
