@@ -243,7 +243,7 @@ function Paywall({ user, subscription, trust, onPaid, onSignOut }) {
         <p>
           {lapsed
             ? `Your subscription ended on ${shortDate(subscription.paidUntil)}. Subscribe again to see verified jobs.`
-            : "Full-time fresher jobs in Java, Python, Data Science and Data Analysis, checked on the employer's own website or by the 1St-Role team."}
+            : "Full-time fresher IT jobs in Java, Python, .NET, web development, testing and data, checked on the employer's own website or by the 1St-Role team."}
         </p>
         <ul className="paywall-points">
           <li><Check size={15} /> Only roles that explicitly accept freshers or 0–1 years</li>
@@ -3031,8 +3031,8 @@ function App() {
             ) : (
               <>
                 <p>
-                  1St-Role finds and checks fresher Java, Python, data science
-                  and data analyst openings across India.
+                  1St-Role finds and checks fresher IT openings (Java, Python, .NET,
+                  web, testing and data) across India.
                 </p>
                 <ol className="modal-list">
                   <li>

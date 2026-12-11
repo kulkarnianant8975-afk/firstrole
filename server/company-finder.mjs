@@ -23,12 +23,15 @@ const DAY = 24 * HOUR;
 const RECHECK = { ok: DAY, "no-jobs": DAY, waiting: HOUR, "no-careers": 14 * DAY, blocked: 30 * DAY, error: 3 * DAY };
 // Raising this makes every careers page count as changed once, so a better reader
 // looks at all of them again.
-const READER_VERSION = 2;
-const MAX_DETAIL_PAGES = 8;
+// 3: .NET, web and testing tracks; Zoho Recruit page data.
+const READER_VERSION = 3;
+// Job pages read per check; a careers page with more is read on over the next hours.
+const MAX_DETAIL_PAGES = 20;
+const MAX_DETAIL_LINKS = 200;
 // A job page with a known result is not read again for this long.
 const REREAD_AFTER = 30 * DAY;
 // Job pages remembered per company for the Agent activity page.
-const LOG_SIZE = 100;
+const LOG_SIZE = 250;
 const CITIES = ["Pune", "Hyderabad", "Bengaluru", "Mumbai", "Nashik", "Aurangabad", "Nagpur", "Chennai", "Noida",
   "Gurugram", "Ahmedabad", "Indore", "Kolhapur", "Coimbatore", "Kochi", "Kolkata", "Jaipur", "Chandigarh"];
 const QUERIES = [
@@ -356,7 +359,7 @@ function detailLinks(html, base) {
     if (label && roleFor(label)) named.push({ url: url.href, label });
     else if (jobPath.test(url.pathname)) shaped.push({ url: url.href, label });
   }
-  return [...named, ...shaped].slice(0, MAX_DETAIL_PAGES);
+  return [...named, ...shaped].slice(0, MAX_DETAIL_LINKS);
 }
 
 const heading = (html) => plain(String(html).match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ||
@@ -451,6 +454,7 @@ async function readCareers(company, env, spend, now) {
 
   const state = { waiting: null };
   const found = [], others = [];
+  let more = false, goodBefore = false;
   const take = (posting, page, url) => {
     // A careers link that ends on a job portal is not the employer's own page.
     if (typeof posting?.title !== "string" || notEmployer.test(new URL(page.url).hostname)) return;
@@ -462,9 +466,18 @@ async function readCareers(company, env, spend, now) {
   for (const posting of jobObjects(careers.html)) take(posting, careers, onPage(careers, posting));
   if (!found.length) {
     const known = new Map((saved.log || []).map((entry) => [entry.url, entry]));
+    let read = 0;
     for (const link of detailLinks(careers.html, careers.url)) {
       const before = known.get(link.url);
-      if (before?.result && now - before.at < REREAD_AFTER) continue;
+      if (before?.result && now - before.at < REREAD_AFTER) {
+        goodBefore ||= before.tone === "good";
+        continue;
+      }
+      if (read >= MAX_DETAIL_PAGES) {
+        more = true;
+        break;
+      }
+      read++;
       try {
         await pause(env.FIRSTROLE_PAGE_PAUSE_MS === undefined ? 800 : Number(env.FIRSTROLE_PAGE_PAUSE_MS));
         const page = await readPublicPage(link.url, env);
@@ -484,14 +497,15 @@ async function readCareers(company, env, spend, now) {
   // vacancies and is not a big employer's list of hundreds of jobs.
   if (!found.length && itWords.test(text) && vacancyWords.test(text) && !largeListHost.test(new URL(careers.url).hostname))
     for (const posting of await aiRead(careers, env, "", spend, state)) take(posting, careers, onPage(careers, posting));
-  const status = found.length ? "ok" : state.waiting ? "waiting" : "no-jobs";
+  // Vacancies found on earlier checks still count while their pages are known.
+  const status = found.length || goodBefore ? "ok" : state.waiting ? "waiting" : "no-jobs";
   const seen = others.length ? ` Other vacancies seen: ${others.slice(0, 5).map((item) => item.title).join(", ")}.` : "";
   return {
     status, careersUrl: careers.url, postings: found, others, name,
     // India places on the page fill in a missing job location.
     places: placesOnPage(text + " " + (home ? plain(home.html) : "")),
-    keep: { pageHash, complete: !state.waiting, ...(linkedin ? { linkedin } : {}) },
-    nextCheckIn: state.waiting === "limit" ? indiaDayStart(now) + DAY + 30 * 60_000 - now : undefined,
+    keep: { pageHash, complete: !state.waiting && !more, ...(linkedin ? { linkedin } : {}) },
+    nextCheckIn: state.waiting === "limit" ? indiaDayStart(now) + DAY + 30 * 60_000 - now : more ? HOUR : undefined,
     note: state.waiting === "limit"
       ? "Today's AI reading limit was reached before this page was read. It is read again tomorrow."
       : state.waiting === "busy" ? "The AI could not read the page just now. It is tried again next hour."

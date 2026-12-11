@@ -3,13 +3,13 @@
 // in the address: https://<site>/mcp/<key>. Signed-in staff may also call it.
 import { advanceDaily, isStaff } from "./api.mjs";
 import { digest } from "./policy.mjs";
-import { getBrief, submitJob, readPage, listJobs, removeJob, confirmFullTime, addCompanies, ToolError } from "./agent-tools.mjs";
+import { getBrief, submitJob, readPage, listJobs, removeJob, confirmFullTime, addCompanies, reportLead, publishLinkedInJob, ToolError } from "./agent-tools.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = `1St-Role publishes verified full-time IT jobs for freshers in India.
 You are its research agent. Work like this:
-1. Call get_brief for today's rules, live jobs, held jobs and what was already submitted.
-2. Search the web city by city and track by track (Java, Python, Data Analyst, Software Engineer) for openings that freshers or 0–1 years can apply to, posted in the last few days, on employers' own careers pages or hiring systems. Use job sites only as hints: find the same job on the employer's own site.
+1. Call get_brief for today's rules, live jobs, held jobs, waiting leads and what was already submitted.
+2. Work through leads_to_find_on_company_sites: find each on the company's own site and submit it, publish a fresher-titled LinkedIn-only lead with publish_linkedin_job, or close it with report_lead. Then search the web city by city and track by track (see tracks in get_brief) for openings that freshers or 0–1 years can apply to, on employers' own careers pages or hiring systems. Use job sites only as hints.
 3. Open each employer page with read_page and submit vacancies with submit_job, copying passages exactly from read_page's text. 1St-Role re-reads the page and applies fixed rules; read the outcome and reason it returns.
 4. Use list_jobs(status "live") and remove_job for jobs that have closed, became old, or turn out to charge a fee or need experience.
 5. Use confirm_full_time for held jobs whose page shows a regular full-time role without saying "full-time".
@@ -112,6 +112,34 @@ const tools = [
       required: ["companies"], additionalProperties: false,
     },
     run: (db, env, args) => addCompanies(db, args),
+  },
+  {
+    name: "report_lead",
+    description: "Close or park a lead from get_brief after looking for it. not_on_company_site parks it for 7 days; the other outcomes remove it from the queue.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: str("job_id of the lead from get_brief."),
+        outcome: { type: "string", enum: ["not_on_company_site", "not_fresher", "closed", "not_a_real_vacancy", "outside_tracks_or_india"] },
+        note: str("What you found, in one sentence."),
+      },
+      required: ["job_id", "outcome", "note"], additionalProperties: false,
+    },
+    run: (db, env, args) => reportLead(db, args),
+  },
+  {
+    name: "publish_linkedin_job",
+    description: "Publish a LinkedIn lead (linkedin_job and fresher_in_title in get_brief) whose company has no job page of its own. 1St-Role reads the company's website and publishes for 7 days, applying on LinkedIn, only if the site names the company and links to its LinkedIn. Use only after you could not find the job on the company's own site.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: str("job_id of the lead from get_brief."),
+        company_website: str("The company's own website (home or careers page) that links to its LinkedIn."),
+        note: str("Why you are confident the company is real and hiring freshers."),
+      },
+      required: ["job_id", "company_website", "note"], additionalProperties: false,
+    },
+    run: (db, env, args) => publishLinkedInJob(db, env, args),
   },
   {
     name: "advance_daily_search",

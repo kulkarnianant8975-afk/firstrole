@@ -164,3 +164,77 @@ test("a refused submission can be corrected at once, and a structured posting da
   assert.equal(r.data.posted, posted);
   assert.equal((await call(env, "submit_job", base)).data.outcome, "already_submitted");
 });
+
+const lead = (id, over = {}) => ({ id, company: "Scoutit", title: "Software Developer Fresher", location: "Pune, India",
+  description: "", discoveryUrl: `https://www.linkedin.com/jobs/view/${id.replace(/\D/g, "") || 1}/`, source: "www.linkedin.com",
+  sourceKind: "job-alert-email", status: "review", official: false, active: true, checkedAt: Date.now() - 3600_000,
+  reason: "Employer identity and its official careers URL need confirmation.", ...over });
+const putLead = (env, job) => env.DB.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run(job.id, job.status, job.checkedAt, JSON.stringify(job));
+
+test("the brief lists leads in our tracks, fresher titles and smaller companies first; report_lead parks or closes them", async (t) => {
+  const env = setup(t, {});
+  putLead(env, lead("l1", { company: "Infosys", title: "Java Developer Fresher" }));
+  putLead(env, lead("l2", { company: "Tiny Labs", title: "Junior Java Developer" }));
+  putLead(env, lead("l3", { company: "Scoutit", title: "QA Engineer - Fresher" }));
+  putLead(env, lead("l4", { company: "Acme", title: "Mechanical Design Engineer" }));
+  putLead(env, lead("l5", { company: "Old Co", title: "Python Developer Fresher", checkedAt: Date.now() - 40 * 86400000 }));
+  let brief = (await call(env, "get_brief", {})).data;
+  assert.deepEqual(brief.leads_to_find_on_company_sites.map((l) => l.job_id), ["l3", "l1", "l2"]);
+  assert.equal(brief.leads_to_find_on_company_sites[0].track, "Software Tester");
+  assert.equal(brief.leads_to_find_on_company_sites[1].large_employer, true);
+  assert.equal((await call(env, "report_lead", { job_id: "l3", outcome: "maybe", note: "Looked everywhere for it." })).error, true);
+  assert.equal((await call(env, "report_lead", { job_id: "l3", outcome: "not_on_company_site", note: "Careers page lists no QA role." })).data.outcome, "lead_parked_for_7_days");
+  assert.equal((await call(env, "report_lead", { job_id: "l1", outcome: "not_fresher", note: "Infosys page asks for 2 years." })).data.outcome, "lead_closed");
+  brief = (await call(env, "get_brief", {})).data;
+  assert.deepEqual(brief.leads_to_find_on_company_sites.map((l) => l.job_id), ["l2"]);
+  assert.equal(env.DB.sql.prepare("SELECT status FROM jobs WHERE id='l1'").get().status, "rejected");
+});
+
+test("a fresher-titled LinkedIn lead is published only when the company's own website names it and links to its LinkedIn", async (t) => {
+  const site = `<html><body><h1>Scoutit</h1><p>Scoutit builds hiring software in Pune.</p>
+    <a href="https://www.linkedin.com/company/scoutit/">LinkedIn</a></body></html>`;
+  const env = setup(t, {
+    "https://scoutit.example/": site,
+    "https://nolink.example/": "<html><body><h1>Scoutit</h1><p>Scoutit builds hiring software.</p></body></html>",
+    "https://other.example/": "<html><body><h1>Other Co</h1><a href='https://www.linkedin.com/company/other/'>in</a></body></html>",
+  });
+  putLead(env, lead("l11"));
+  putLead(env, lead("l12", { title: "Software Developer" }));
+  const publish = (job_id, company_website) => call(env, "publish_linkedin_job", { job_id, company_website, note: "Real company site with its LinkedIn." });
+  assert.match((await publish("l12", "https://scoutit.example/")).data, /does not say it is for freshers/);
+  assert.match((await publish("l11", "https://nolink.example/")).data, /no link to the company's LinkedIn/);
+  assert.match((await publish("l11", "https://other.example/")).data, /does not name Scoutit/);
+  assert.match((await publish("l11", "https://www.naukri.com/scoutit")).data, /own https website/);
+  const done = await publish("l11", "https://scoutit.example/");
+  assert.equal(done.data.outcome, "published");
+  assert.match(done.data.reason, /research agent/);
+  const stored = JSON.parse(env.DB.sql.prepare("SELECT payload FROM jobs WHERE id='l11'").get().payload);
+  assert.equal(stored.applyRoute, "linkedin");
+  assert.equal(stored.track, "Software Engineer");
+  assert.equal(visible({ ...stored, status: "verified" }), true);
+  // The check lasts 7 days, like a staff check.
+  assert.equal(visible({ ...stored, status: "verified" }, Date.now() + 8 * 86400000), false);
+});
+
+test("Zoho Recruit pages: jobs kept as page data can be read and submitted", async (t) => {
+  const zohoJob = { Posting_Title: "Java Developer - Fresher", City: "Pune", State: "Maharashtra", Country: "India",
+    Date_Opened: daysAgo(3), Job_Type: "Full time", Work_Experience: "Fresher", id: "4548800001",
+    Job_Description: `<p>${body}</p>` };
+  const attr = JSON.stringify([zohoJob]).replace(/"/g, "&#34;");
+  // As Zoho writes it: JSON inside a JavaScript string, with backslashes doubled.
+  const js = JSON.stringify([zohoJob]).replace(/\\/g, "\\\\").replace(/"/g, "\\x22").replace(/-/g, "\\-").replace(/\//g, "\\/");
+  const env = setup(t, {
+    "https://punesoft.zohorecruit.in/jobs/Careers": `<html><body><div id="root"></div><input type="hidden" value="${attr}" id="jobs"></body></html>`,
+    "https://punesoft.zohorecruit.in/jobs/Careers/4548800001/Java-Developer-Fresher":
+      `<html><head><title>Pune Soft - Java Developer</title></head><body><script>var jobs = JSON.parse('${js}');</script></body></html>`,
+  });
+  const read = (await call(env, "read_page", { url: "https://punesoft.zohorecruit.in/jobs/Careers" })).data;
+  assert.match(read.text, /Work experience: Fresher/);
+  assert.equal(read.links[0].url, "https://punesoft.zohorecruit.in/jobs/Careers/4548800001/Java-Developer-Fresher");
+  assert.equal(read.structured_job_postings[0].date_posted, daysAgo(3));
+  const result = await call(env, "submit_job", job({
+    url: read.links[0].url, title: "Java Developer - Fresher", experience_quote: "Work experience: Fresher",
+    posted_date: daysAgo(3), employment_type: undefined }));
+  assert.ok(!result.error, result.data);
+  assert.equal(result.data.outcome, "published", JSON.stringify(result.data));
+});

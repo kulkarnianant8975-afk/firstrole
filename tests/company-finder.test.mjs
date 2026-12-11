@@ -359,7 +359,7 @@ test("a page read before LinkedIn routes were noticed gets its route on the next
   const { digest, plain } = await import("../server/policy.mjs");
   // Stored as fully read by the earlier reader, with no route.
   d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)").run("co1", "Kizora Software", "https://kizora.example/",
-    "https://kizora.example/careers", "search", "no-jobs", 0, 0, JSON.stringify({ pageHash: await digest(`2\n${plain(page)}`), complete: true }));
+    "https://kizora.example/careers", "search", "no-jobs", 0, 0, JSON.stringify({ pageHash: await digest(`3\n${plain(page)}`), complete: true }));
   let ai = 0;
   t.mock.method(globalThis, "fetch", async (input) => {
     if (String(input).includes("googleapis")) ai++;
@@ -387,4 +387,35 @@ test("a website that calls itself 'Company' gets its name from the domain", asyn
   assert.equal(siteName('<meta property="og:site_name" content="Company"><title>Company</title>', "https://www.syncfusion.com/"), "Syncfusion");
   assert.equal(siteName('<title>Custom Mobile App &amp; Web Development Company in Coimbatore | Adhocsoftwares</title>',
     "https://www.adhocsoftwares.com/"), "Adhocsoftwares");
+});
+
+test("a careers page with many job links is read to the end over several checks", async (t) => {
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("co1", "Many Jobs Soft", "https://many.example/", "https://many.example/careers", "search", "new", 0, 0, "{}");
+  const links = Array.from({ length: 30 }, (_, i) => `<a href="/careers/java-developer-fresher-${i}">Java Developer Fresher ${i}</a>`).join("");
+  const opened = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url === "https://many.example/careers")
+      return new Response(`<html><body><h1>Careers</h1>${links}</body></html>`, { headers: { "content-type": "text/html" } });
+    const n = url.match(/fresher-(\d+)$/)?.[1];
+    if (n === undefined) return new Response("no", { status: 404 });
+    opened.push(Number(n));
+    return new Response(jobPage(`Java Developer Fresher ${n}`, "Full-time role in Pune, India. Freshers can apply: 0-1 years of experience. Java and SQL."),
+      { headers: { "content-type": "text/html" } });
+  });
+  const env = { FIRSTROLE_PAGE_PAUSE_MS: "0" };
+  const now = Date.now();
+  await checkCompanies(d, env, { now });
+  assert.equal(new Set(opened).size, 20);
+  let company = d.sql.prepare("SELECT status, next_check_at, payload FROM companies").get();
+  assert.equal(JSON.parse(company.payload).complete, false);
+  assert.ok(company.next_check_at <= now + 3600000);
+  await checkCompanies(d, env, { now: now + 3600000 });
+  assert.equal(new Set(opened).size, 30);
+  company = d.sql.prepare("SELECT status, payload FROM companies").get();
+  assert.equal(company.status, "ok");
+  assert.equal(JSON.parse(company.payload).complete, true);
+  assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM jobs").get().n, 30);
 });

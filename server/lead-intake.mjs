@@ -36,7 +36,55 @@ export function jobObjects(html) {
       /* Invalid structured data cannot verify a job. */
     }
   }
+  return jobs.length ? jobs : zohoJobs(html);
+}
+
+// Zoho Recruit career sites keep their jobs as data instead of text: a hidden
+// input on the list page, a JSON.parse('...') string on a job's own page.
+const JS_ESCAPES = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v", 0: "\0" };
+const fromJs = (text) => text.replace(/\\x([0-9a-f]{2})|\\u([0-9a-f]{4})|\\(.)/gi,
+  (_, hex, unicode, char) => hex ? String.fromCharCode(parseInt(hex, 16)) : unicode ? String.fromCharCode(parseInt(unicode, 16))
+    : JS_ESCAPES[char] ?? char);
+const fromAttribute = (text) => text.replace(/&#34;|&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+export function zohoJobs(html) {
+  const lists = [];
+  for (const match of String(html).matchAll(/<input\b[^>]*\bvalue\s*=\s*"(\[[^"]*Posting_Title[^"]*\])"[^>]*>/gi))
+    lists.push(fromAttribute(match[1]));
+  for (const match of String(html).matchAll(/JSON\.parse\('((?:[^'\\]|\\.)*?Posting_Title(?:[^'\\]|\\.)*?)'\)/g))
+    lists.push(fromJs(match[1]));
+  const jobs = [], seen = new Set();
+  for (const raw of lists) {
+    let list;
+    try { list = JSON.parse(raw); } catch { continue; }
+    for (const item of Array.isArray(list) ? list : [list]) {
+      if (!item || typeof item.Posting_Title !== "string" || seen.has(String(item.id))) continue;
+      seen.add(String(item.id));
+      jobs.push({
+        "@type": "JobPosting",
+        title: item.Posting_Title,
+        description: typeof item.Job_Description === "string" ? item.Job_Description : "",
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(item.Date_Opened || "") ? { datePosted: item.Date_Opened } : {}),
+        ...(item.Job_Type ? { employmentType: String(item.Job_Type) } : {}),
+        ...(item.Work_Experience ? { experienceRequirements: String(item.Work_Experience) } : {}),
+        jobLocation: { address: { addressLocality: item.City || "", addressRegion: item.State || "", addressCountry: item.Country || "" } },
+        identifier: String(item.id ?? ""),
+      });
+    }
+  }
   return jobs;
+}
+
+// The words of jobs a page keeps as data (Zoho Recruit), so passages copied from
+// them can be checked like page text.
+export function embeddedJobText(html) {
+  return zohoJobs(html).map((job) => {
+    const place = Object.values(job.jobLocation.address).filter(Boolean).join(", ");
+    return [job.title, place && "Location: " + place, job.datePosted && "Date opened: " + job.datePosted,
+      job.employmentType && "Job type: " + job.employmentType,
+      job.experienceRequirements && "Work experience: " + job.experienceRequirements,
+      job.identifier && "Job id: " + job.identifier, plain(job.description)].filter(Boolean).join("\n");
+  }).join("\n\n");
 }
 function careerLinks(html, base) {
   return Array.from(html.matchAll(/\bhref\s*=\s*["']([^"']+)["']/gi), (match) => {

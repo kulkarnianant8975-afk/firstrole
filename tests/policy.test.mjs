@@ -72,7 +72,7 @@ test("excludes internships", () =>
     "rejected",
   ));
 test("does not confuse JavaScript with Java", () =>
-  assert.equal(roleFor("JavaScript Developer", "React"), null));
+  assert.equal(roleFor("JavaScript Developer", "React"), "Web Developer"));
 test("expired verified record is suppressed at read time", () =>
   assert.equal(
     visible({ ...good(), status: "verified" }, now + MAX_AGE + 1),
@@ -235,18 +235,26 @@ for (const [title, description, track] of [
   ["Full Stack Developer", "Java, Spring Boot and React.", "Java Developer"],
   ["Graduate Engineer Trainee", "B.Tech (CSE/IT) graduates. Coding round.", "Software Engineer"],
   ["Graduate Engineer Trainee", "Java and SQL basics.", "Java Developer"],
+  ["React Developer", "", "Web Developer"],
+  ["Software Engineer", "Node.js and React.", "Web Developer"],
+  ["Full Stack Developer", "MERN stack.", "Web Developer"],
+  ["Angular Developer (Fresher)", "", "Web Developer"],
+  ["Software Test Engineer", "", "Software Tester"],
+  ["QA Engineer - Fresher", "Manual testing and test cases.", "Software Tester"],
+  ["Automation Test Engineer", "Selenium.", "Software Tester"],
+  [".NET Developer Fresher", "", ".NET Developer"],
+  ["Associate Software Engineer", "C#, ASP.NET MVC and SQL Server.", ".NET Developer"],
 ])
   test(`general software title is in a track: ${title} / ${description || "no description"}`, () =>
     assert.equal(roleFor(title, description), track));
 for (const [title, description] of [
   ["Graduate Engineer Trainee", "B.E. Mechanical. Production planning on the shop floor."],
   ["Associate Engineer", "Diploma in civil engineering. Site supervision."],
-  ["React Developer", ""],
   ["PHP Developer", ""],
   ["Web Developer", "PHP and Laravel."],
-  ["Software Engineer", "Node.js and React."],
-  ["Software Test Engineer", ""],
-  ["Full Stack Developer", "MERN stack."],
+  ["Junior Software Developer", "Flutter mobile apps."],
+  ["Quality Engineer", "Manufacturing plant inspections."],
+  ["Test Engineer", "Automotive ECU validation."],
 ])
   test(`not a general software job for our students: ${title} / ${description || "no description"}`, () =>
     assert.equal(roleFor(title, description), null));
@@ -255,6 +263,9 @@ test("Java and Python students also get general software jobs; other tracks do n
   const { trackFits } = await import("../server/policy.mjs");
   assert.equal(trackFits("Software Engineer", "Java Developer"), true);
   assert.equal(trackFits("Software Engineer", "Python Developer"), true);
+  assert.equal(trackFits("Software Engineer", ".NET Developer"), true);
+  assert.equal(trackFits("Software Engineer", "Web Developer"), true);
+  assert.equal(trackFits("Software Engineer", "Software Tester"), false);
   assert.equal(trackFits("Software Engineer", "Data Analyst"), false);
   assert.equal(trackFits("Java Developer", "Python Developer"), false);
   assert.equal(trackFits("Data Analyst", null), true);

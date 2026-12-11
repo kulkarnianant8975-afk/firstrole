@@ -7,14 +7,16 @@ export const STAGES = [
 ];
 export const stageLabel = Object.fromEntries(STAGES);
 
-export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst", "Software Engineer"];
+export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst", "Software Engineer",
+  ".NET Developer", "Web Developer", "Software Tester"];
 
-// Same rule as trackFits in server/policy.mjs: Java and Python students also see
+// Same rule as trackFits in server/policy.mjs: developer students also see
 // general software roles.
+const DEVELOPER_TRACKS = ["Java Developer", "Python Developer", ".NET Developer", "Web Developer"];
 export function trackFits(jobTrack, preferredTrack) {
   if (!preferredTrack) return true;
   return jobTrack === preferredTrack ||
-    (jobTrack === "Software Engineer" && ["Java Developer", "Python Developer"].includes(preferredTrack));
+    (jobTrack === "Software Engineer" && DEVELOPER_TRACKS.includes(preferredTrack));
 }
 
 export function hostOf(url) {

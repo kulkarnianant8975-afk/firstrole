@@ -633,6 +633,9 @@ const alternateRoles = {
   "Data Science": "associate data scientist",
   "Data Analyst": "graduate data analyst",
   "Software Engineer": "associate software engineer",
+  ".NET Developer": "dotnet developer",
+  "Web Developer": "react developer",
+  "Software Tester": "QA engineer",
 };
 
 function indexedIdentity(rawTitle) {
@@ -667,6 +670,9 @@ const atsRoleKeywords = {
   "Data Science": '("Data Scientist" OR "Data Science" OR "Machine Learning")',
   "Data Analyst": '("Data Analyst" OR "Business Intelligence" OR "Analytics")',
   "Software Engineer": '("Associate Software Engineer" OR "Software Engineer Trainee" OR "Graduate Software Engineer")',
+  ".NET Developer": '(".NET" OR "C#" OR "ASP.NET")',
+  "Web Developer": '("React" OR "Angular" OR "Frontend" OR "Full Stack" OR "Node.js")',
+  "Software Tester": '("QA" OR "Test Engineer" OR "Software Tester" OR "SDET")',
 };
 
 // The exact search a discovery task sends, so callers can budget and deduplicate it.

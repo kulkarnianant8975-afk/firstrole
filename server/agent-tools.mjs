@@ -4,9 +4,9 @@
 // own, checks that every passage and date is really there, and applies the same
 // fixed rules as for every other job. The agent decides; the rules still gate.
 import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible,
-  TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld } from "./policy.mjs";
-import { officialJob, recheckOfficialPage, squash } from "./lead-research.mjs";
-import { jobObjects } from "./lead-intake.mjs";
+  TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace } from "./policy.mjs";
+import { officialJob, recheckOfficialPage, squash, isEmployerPage } from "./lead-research.mjs";
+import { jobObjects, embeddedJobText, zohoJobs } from "./lead-intake.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
@@ -48,21 +48,43 @@ function decide(job) {
   return next;
 }
 
+// Very large employers hire through their own portals and campus drives; their
+// alert leads are worked last.
+const massRecruiter = /\b(?:tcs|tata consultancy|infosys|wipro|accenture|cognizant|capgemini|hcl\s*tech|hcltech|hcl|tech mahindra|ibm|deloitte|ey|ernst|kpmg|pwc|amazon|google|microsoft|oracle|barclays|citi\w*|jpmorgan|jp morgan|fedex|genpact|concentrix|teleperformance|ltimindtree|lti\s*mindtree|mphasis|hexaware|persistent|zensar|walmart|flipkart|paytm|deutsche bank|goldman|morgan stanley|wells fargo|hsbc|ubs|bny|optum|unitedhealth|dell|hp|cisco|intel|qualcomm|sap|siemens|bosch)\b/i;
+// A title that itself says the job is for freshers: the only fresher evidence a
+// LinkedIn alert carries.
+export const fresherTitle = /\b(?:freshers?|fresh\s+graduates?|trainee|graduate\s+(?:engineer|developer|analyst|software)|entry.level|new\s+grads?|campus|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
+const LEAD_RETRY = 7 * DAY;
+const leadKey = (job) => squash(job.company || "") + "|" + squash(job.title || "");
+// Leads from alerts and searches that the agent should find on company sites:
+// in our tracks, recent, not tried in the last week. Fresher titles and smaller
+// companies first, then the newest.
+export function agentLeads(rows, env, now = Date.now()) {
+  const seen = new Set();
+  return rows
+    .filter((job) => !job.official && job.status === "review" && job.reviewTier !== "staff-checked" &&
+      validHTTPS(job.discoveryUrl) && !leadExclusion(job) && !leadTooOld(job, env, now) &&
+      !(job.agentTried && now - job.agentTried.at < LEAD_RETRY))
+    .map((job) => ({ job, track: TRACKS.includes(job.track) ? job.track : roleFor(job.title || "", job.description || "") }))
+    .filter(({ job, track }) => track && !seen.has(leadKey(job)) && seen.add(leadKey(job)))
+    .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || "") }))
+    .sort((a, b) => (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
+}
+
 const outcomeOf = (job) => visible(job) ? "published" : job.status === "rejected" ? "rejected" : "held";
 
 export async function getBrief(db, env, now = Date.now()) {
   const rows = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE status IN ('verified','review')
-    ORDER BY checked_at DESC LIMIT 1500`).all()).results.map(decode);
+    ORDER BY checked_at DESC LIMIT 4000`).all()).results.map(decode);
   const live = rows.filter((job) => visible(job, now));
   const held = rows.filter((job) => job.official && job.status === "review" && !visible(job, now));
-  const leads = rows.filter((job) => !job.official && job.status === "review" && validHTTPS(job.discoveryUrl) &&
-    !leadExclusion(job) && !leadTooOld(job, env, now));
+  const leads = agentLeads(rows, env, now);
   const submitted = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE json_extract(payload,'$.foundBy')=?
     AND checked_at>=? ORDER BY checked_at DESC LIMIT 200`).bind(AGENT, now - 14 * DAY).all()).results.map(decode);
   const usage = (await searchUsage(db, env, now)).agent;
   // Employers 1St-Role watches whose careers pages list vacancies in our tracks.
   const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
-    ORDER BY checked_at DESC LIMIT 80`).all()).results;
+    ORDER BY checked_at DESC LIMIT 150`).all()).results;
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
@@ -81,8 +103,11 @@ export async function getBrief(db, env, now = Date.now()) {
     held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
     held_reasons: reasons,
     watched_companies_with_openings: watched.map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
-    leads_to_find_on_company_sites: leads.slice(0, 40).map((job) => ({
-      company: job.company, title: job.title, location: job.location, seen_on: job.source || job.discoveryUrl,
+    leads_waiting: leads.length,
+    leads_to_find_on_company_sites: leads.slice(0, 100).map(({ job, track, fresher, big }) => ({
+      job_id: job.id, company: job.company, title: job.title, track, location: job.location,
+      seen_on: job.source || job.discoveryUrl, ...(linkedInJobUrl(job.discoveryUrl) ? { linkedin_job: true } : {}),
+      ...(fresher ? { fresher_in_title: true } : {}), ...(big ? { large_employer: true } : {}),
     })),
     already_submitted_last_14_days: submitted.map((job) => ({ url: job.officialUrl, outcome: outcomeOf(job), reason: job.reason })),
   };
@@ -114,7 +139,8 @@ export async function submitJob(db, env, input, now = Date.now()) {
   } catch (error) {
     fail(error instanceof BlockedError ? "The site refuses automated reading, so 1St-Role cannot verify it." : "1St-Role could not open the page: " + error.message);
   }
-  const pageText = plain(page.html);
+  // Jobs some hiring systems keep as data (Zoho Recruit) count as page text.
+  const pageText = plain(page.html) + " " + embeddedJobText(page.html);
   if (!onPage(pageText, excerpt.slice(0, 600)))
     fail("The first 600 characters of description_excerpt are not on the page as 1St-Role reads it. Copy one continuous passage word for word.");
   if (!onPage(pageText, quote)) fail("experience_quote is not on the page word for word.");
@@ -178,10 +204,15 @@ export async function readPage(db, env, input, now = Date.now()) {
   const html = String(page.html);
   const lines = plain(html.replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|header|footer|ul|ol|table)>|<br\s*\/?>/gi, (tag) => tag + BREAK))
     .split(BREAK).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
-  const full = lines.join("\n");
+  const embedded = embeddedJobText(html);
+  // Zoho Recruit list pages do not link each job; its own page is /jobs/Careers/<id>/<title>.
+  const zohoPages = /zohorecruit\.|\/jobs\/Careers\b/i.test(page.url) ? zohoJobs(html).filter((job) => /^\d+$/.test(job.identifier))
+    .map((job) => ({ url: new URL(`/jobs/Careers/${job.identifier}/${job.title.replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, page.url).href,
+      text: job.title.slice(0, 80) })) : [];
+  const full = lines.join("\n") + (embedded ? "\n\nJobs listed in this page's data (hiring system):\n" + embedded : "");
   const offset = Math.max(0, Number(input.offset) || 0);
-  const links = [];
-  const seen = new Set();
+  const links = [...zohoPages];
+  const seen = new Set(zohoPages.map((link) => link.url));
   for (const [, href, label] of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     let target;
     try { target = new URL(href, page.url).href; } catch { continue; }
@@ -264,6 +295,76 @@ export async function addCompanies(db, input) {
     results.push({ name, website, result: added ? "added" : "already watched (or not an employer site)" });
   }
   return { added: results.filter((r) => r.result === "added").length, results };
+}
+
+// What the agent found when it looked for a lead on the company's own site.
+const LEAD_OUTCOMES = {
+  not_on_company_site: null,
+  not_fresher: "The company's own page asks for experience.",
+  closed: "The vacancy is closed or no longer listed.",
+  not_a_real_vacancy: "Not a genuine vacancy (training seller, consultancy for an unnamed client, fee, or an article).",
+  outside_tracks_or_india: "Outside our IT tracks or outside India.",
+};
+export async function reportLead(db, input, now = Date.now()) {
+  const outcome = text(input.outcome, 40), note = text(input.note, 300);
+  if (!(outcome in LEAD_OUTCOMES)) fail("outcome must be one of: " + Object.keys(LEAD_OUTCOMES).join(", ") + ".");
+  if (note.length < 10) fail("note: say in a sentence what you found.");
+  const row = await db.prepare("SELECT id,status,payload FROM jobs WHERE id=?").bind(text(input.job_id, 300)).first();
+  if (!row) fail("No job with that job_id.");
+  const old = decode(row);
+  if (old.official || old.status !== "review") fail("Only waiting leads can be reported.");
+  const tried = { at: now, outcome, note };
+  const job = LEAD_OUTCOMES[outcome]
+    ? { ...old, status: "rejected", agentTried: tried, reason: "Research agent: " + LEAD_OUTCOMES[outcome] + " " + note }
+    : { ...old, agentTried: tried };
+  await replace(db, job, row.payload);
+  return { outcome: LEAD_OUTCOMES[outcome] ? "lead_closed" : "lead_parked_for_7_days", job_id: job.id };
+}
+
+// A LinkedIn job from a job alert whose company has no own job page. It is
+// published for 7 days, with LinkedIn as the apply link, only when the title says
+// it is for freshers and the company's own website is real: it names the company
+// and links to the company's LinkedIn page or LinkedIn jobs.
+export async function publishLinkedInJob(db, env, input, now = Date.now()) {
+  const website = text(input.company_website, 2000), note = text(input.note, 300);
+  const row = await db.prepare("SELECT id,status,payload FROM jobs WHERE id=?").bind(text(input.job_id, 300)).first();
+  if (!row) fail("No job with that job_id.");
+  const old = decode(row);
+  if (old.official || old.status !== "review" || !linkedInJobUrl(old.discoveryUrl))
+    fail("Only a waiting LinkedIn lead (linkedin_job in get_brief) can be published this way.");
+  if (leadExclusion(old) || leadTooOld(old, env, now)) fail("This lead is too old or its title rules it out.");
+  const track = TRACKS.includes(old.track) ? old.track : roleFor(old.title || "", old.description || "");
+  if (!track) fail("The title is outside our IT tracks.");
+  if (!fresherTitle.test(old.title || ""))
+    fail("The LinkedIn title does not say it is for freshers (fresher, trainee, graduate, entry level, 0-1 years). Find the job on the company's own site instead, or report_lead.");
+  if (!indiaPlace.test(old.location || "")) fail("The lead's location is not in India.");
+  if (!validHTTPS(website) || !companyLink(website)) fail("company_website must be the company's own https website.");
+  const ticket = await spendSearch(db, env, "agentPages", website + " " + now, { now });
+  if (!ticket.ok) fail("Today's page-reading limit is used up.");
+  let page;
+  try {
+    page = await readPublicPage(website, env);
+  } catch (error) {
+    fail(error instanceof BlockedError ? "The site refuses automated reading, so 1St-Role cannot check the company." : "Could not open the website: " + error.message);
+  }
+  const pageText = plain(page.html);
+  const named = isEmployerPage(page.url, old.company) || squash(pageText).includes(squash(old.company || "-"));
+  if (!named) fail(`The website does not name ${old.company}. Give the company's own website.`);
+  const linkedin = [...String(page.html).matchAll(/href=["'](https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/(?:company|jobs)\/[^"'#?]+)/gi)]
+    .map((match) => match[1])[0];
+  if (!linkedin) fail("The website has no link to the company's LinkedIn page, so the LinkedIn job cannot be tied to it. Try the home page or careers page.");
+  let job = {
+    ...old, track, applyRoute: "linkedin", companyCareersUrl: page.url, companyApplyUrl: undefined,
+    reviewTier: "staff-checked", leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: true },
+    indiaEligible: true, active: true, staffCheckedAt: now, checkedAt: now, reviewedBy: AGENT,
+    linkedinRouteCheck: { by: AGENT, link: linkedin, at: now },
+    agentCheck: { website: page.url, linkedin, fresherEvidence: old.title, note },
+  };
+  job = { ...job, ...assess(job, now) };
+  delete job.eligibleForApproval;
+  await replace(db, job, row.payload);
+  await addCompany(db, { name: old.company, website: page.url, careersUrl: null, source: "agent" });
+  return { outcome: outcomeOf(job), reason: job.reason, job_id: job.id };
 }
 
 export { ToolError };

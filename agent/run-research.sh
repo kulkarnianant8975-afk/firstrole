@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily 1St-Role research run on the VPS, as the jobagent user, on the owner's
+# 1St-Role research run (4 times a day) on the VPS, as the jobagent user, on the owner's
 # Claude Max plan. Talks to 1St-Role over 127.0.0.1 only. One run at a time.
 set -euo pipefail
 cd "$HOME"
@@ -9,11 +9,39 @@ export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude-oauth-token")"
 export FIRSTROLE_MCP_TOKEN="$(cat "$HOME/.firstrole-mcp-token")"
 mkdir -p "$HOME/runs"
 log="$HOME/runs/$(date +%Y-%m-%d-%H%M).log"
+TOOLS="WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies,mcp__firstrole__report_lead,mcp__firstrole__publish_linkedin_job"
+# Leads still waiting in the queue, asked of 1St-Role over 127.0.0.1.
+leads_waiting() {
+  python3 - <<'PY'
+import json, os, urllib.request
+body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_brief", "arguments": {}}}).encode()
+req = urllib.request.Request("http://127.0.0.1:8790/mcp", data=body, headers={
+    "content-type": "application/json", "accept": "application/json, text/event-stream",
+    "authorization": "Bearer " + os.environ["FIRSTROLE_MCP_TOKEN"]})
+try:
+    result = json.load(urllib.request.urlopen(req, timeout=60))["result"]
+    print(json.loads(result["content"][0]["text"]).get("leads_waiting", 0))
+except Exception:
+    print(0)
+PY
+}
 # Every step goes to the .jsonl trace; the .log keeps the final summary.
-timeout 75m "$HOME/.local/bin/claude" -p "$(cat "$HOME/research-prompt.md")" --output-format stream-json --verbose \
-  --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config \
-  --allowedTools "WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies" \
-  > "$log.jsonl" 2>"$log.err" || echo "Run ended with status $?" >> "$log"
+# A session that ends while leads are still waiting is followed by another, up to
+# 3 sessions and 100 minutes in all.
+started=$(date +%s)
+for session in 1 2 3; do
+  left=$(( 100 * 60 - ($(date +%s) - started) ))
+  [ "$left" -gt 600 ] || break
+  prompt="$(cat "$HOME/research-prompt.md")"
+  [ "$session" -gt 1 ] && prompt="$prompt
+
+This is continuation session $session of this run: an earlier session stopped while leads were still waiting. Call get_brief and carry on with step 4, then 5 and 6."
+  echo "== session $session" >> "$log"
+  timeout "$left" "$HOME/.local/bin/claude" -p "$prompt" --output-format stream-json --verbose \
+    --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config --allowedTools "$TOOLS" \
+    >> "$log.jsonl" 2>>"$log.err" || echo "Session ended with status $?" >> "$log"
+  [ "$(leads_waiting)" -gt 0 ] || break
+done
 python3 - "$log.jsonl" >> "$log" <<'PY'
 import json, sys
 steps = tools = 0
@@ -27,6 +55,6 @@ for line in open(sys.argv[1]):
     if event.get("type") == "result":
         result = event.get("result") or event.get("subtype", "")
         print(f"turns={event.get('num_turns')} duration_s={round((event.get('duration_ms') or 0)/1000)} tool_calls={tools}")
-print(result)
+        print(result)
 PY
 find "$HOME/runs" -name '*.log*' -mtime +30 -delete

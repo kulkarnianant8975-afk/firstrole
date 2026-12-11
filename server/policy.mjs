@@ -7,12 +7,18 @@ export const TRACKS = [
   "Data Analyst",
   // General software roles that name no language ("Associate Software Engineer").
   "Software Engineer",
+  ".NET Developer",
+  // Frontend and full-stack JavaScript: React, Angular, Vue, Node, MERN/MEAN.
+  "Web Developer",
+  // Manual and automation software testing, QA and SDET.
+  "Software Tester",
 ];
-// Java and Python students can apply for general software roles too.
+// Developer students can apply for general software roles too.
+const DEVELOPER_TRACKS = ["Java Developer", "Python Developer", ".NET Developer", "Web Developer"];
 export function trackFits(jobTrack, preferredTrack) {
   if (!preferredTrack) return true;
   return jobTrack === preferredTrack ||
-    (jobTrack === "Software Engineer" && ["Java Developer", "Python Developer"].includes(preferredTrack));
+    (jobTrack === "Software Engineer" && DEVELOPER_TRACKS.includes(preferredTrack));
 }
 export function plain(html = "") {
   return String(html)
@@ -45,8 +51,13 @@ const softwareTitle =
 const softwareWord = /software|developer|programmer|\bsde\b|backend|back.end|full.?stack|\bweb\b|application/;
 const computerWork =
   /\b(?:software|computer science|information technology|programming|coding|developer|java|python|sql|cse|mca|bca)\b|\bb\.?\s?(?:tech|e)\.?\s*\(?(?:cs|cse|it)\b/;
-// Titles and descriptions built on another language or platform are not general
-// software jobs for Java or Python students.
+// Our other stacks, by title. A role word is needed so "React course" is not a job.
+const roleWord = /developer|engineer|programmer|fresher|trainee|associate|graduate|intern/;
+const dotnetTitle = /(?:^|[^a-z])(?:\.net|dotnet|asp\.net|c#)(?![a-z])/;
+const webTitle = /\b(?:react(?:\.?js)?|angular(?:js)?|vue(?:\.?js)?|javascript|typescript|node(?:\.?js)?|next\.?js|mern|mean|front.?end|ui developer|web developer|full.?stack)\b/;
+const testingTitle = /\b(?:software\s+test\w*|qa|quality\s+assurance|quality\s+analyst|sdet|tester|testing|test\s+(?:engineer|analyst|automation|executive))\b/;
+const softwareTesting = /\b(?:software|selenium|test cases?|manual testing|automation testing|jira|bugs?|defects?|sdlc|stlc|web|mobile app|api testing|postman|cypress|playwright)\b/;
+// Titles and descriptions built on a stack we do not cover.
 const otherStackTitle =
   /\b(?:php|laravel|\.net|dotnet|c#|asp|react|angular|vue|node(?:\.?js)?|mern|mean|flutter|android|ios|swift|kotlin|golang|go developer|ruby|rails|salesforce|sap|wordpress|shopify|magento|unity|unreal|drupal|servicenow|mainframe|cobol|test|tester|testing|qa|quality|automation|devops|cloud|network|security|sre|embedded|firmware|ui|ux|designer|frontend|front.end)\b/;
 const otherStackText =
@@ -62,18 +73,32 @@ export function roleFor(title, description = "") {
   // "Junior Analyst – Data Process": an analyst title whose work is data tools.
   if (/\banalyst\b/.test(s) && /\bdata\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|reports?)\b/.test(d))
     return "Data Analyst";
+  if (testingTitle.test(s) && !/\b(?:manufactur|automotive|mechanical|civil|electrical|pharma|food|textile|chemical|lab)\w*/.test(s) &&
+      (/software|qa\b|sdet|manual|automation|selenium|web|app/.test(s) || softwareTesting.test(d)))
+    return "Software Tester";
   if (notDeveloperWork.test(s)) return null;
   // Django, Flask and FastAPI are Python frameworks; Spring is Java's.
   if (/\b(?:python|django|flask|fastapi)\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Python Developer";
   if (/\b(?:java|spring\s*boot)\b/.test(s) && /developer|engineer|fresher|trainee|associate|graduate/.test(s))
     return "Java Developer";
+  if (dotnetTitle.test(s) && roleWord.test(s)) return ".NET Developer";
+  if (webTitle.test(s) && roleWord.test(s) && !/\b(?:php|laravel|wordpress|shopify|magento|drupal)\b/.test(s) &&
+      !(/full.?stack|web developer/.test(s) && /\b(?:php|laravel|wordpress)\b/.test(d))) {
+    // A full-stack job built on Java or Python belongs to that track.
+    if (/full.?stack/.test(s) && /\bjava\b/.test(d)) return "Java Developer";
+    if (/full.?stack/.test(s) && /\bpython\b/.test(d)) return "Python Developer";
+    return "Web Developer";
+  }
   if (!softwareTitle.test(s)) return null;
   if (!softwareWord.test(s) && !computerWork.test(d)) return null;
   if (/\bjava\b/.test(d)) return "Java Developer";
   if (/\bpython\b/.test(d)) return "Python Developer";
-  // Web and full-stack jobs name their languages; without Java or Python they are not ours.
-  if (otherStackTitle.test(s) || /full.?stack|\bweb\b/.test(s) || otherStackText.test(d)) return null;
+  if (/(?:^|[^a-z])(?:\.net|asp\.net|c#)(?![a-z])/.test(d) && !otherStackTitle.test(s)) return ".NET Developer";
+  if (/\b(?:react(?:\.?js)?|angular|vue(?:\.?js)?|node\.?js|javascript)\b/.test(d) && !otherStackTitle.test(s) &&
+      !/\b(?:php|laravel|wordpress)\b/.test(d)) return "Web Developer";
+  // Other stacks (PHP, mobile, Salesforce, SAP...) are not ours.
+  if (otherStackTitle.test(s) || otherStackText.test(d)) return null;
   return "Software Engineer";
 }
 
@@ -205,7 +230,7 @@ export function experienceConflict(text) {
 // Titles worth a staff check: IT work in or near our tracks, never
 // mechanical, sales or hardware roles that share words like "engineer".
 const itTitle =
-  /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|sql|trainee|graduate engineer|associate engineer)\b/i;
+  /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|sql|trainee|graduate engineer|associate engineer|dotnet|c#|react|angular|vue|javascript|node|frontend|front-end|mern|mean|web|qa|sdet|tester|testing|test engineer|quality assurance)\b|\.net\b/i;
 const notItTitle =
   /\b(?:mechanical|civil|electrical|hvac|chassis|structural|automotive|piping|plumbing|cad|catia|solidworks|manufacturing|production|maintenance|site engineer|sales|account executive|marketing|clearance|handler|animator|artist|game|gpu|hardware|vlsi|rtl|emulation|embedded|firmware|asic|analog|rf|teacher|trainer|recruit\w*)\b/i;
 export function outsideTracks(title = "") {
@@ -288,9 +313,11 @@ function staffCheckedLead(job, t, now) {
   return {
     status: "verified",
     reviewTier: "staff-checked",
-    reason: job.applyRoute === "linkedin"
-      ? "Checked by the placement team: link open, real company, fresher-friendly, India. The company takes applications through LinkedIn."
-      : "Checked by the placement team: link open, real company, fresher-friendly, India.",
+    reason: job.reviewedBy === "claude-agent"
+      ? "Checked by 1St-Role's research agent: the company's own website is real and links to its LinkedIn, the job title says it is for freshers, and it is in India. Read the full job on LinkedIn before applying."
+      : job.applyRoute === "linkedin"
+        ? "Checked by the 1St-Role team: link open, real company, fresher-friendly, India. The company takes applications through LinkedIn."
+        : "Checked by the 1St-Role team: link open, real company, fresher-friendly, India.",
   };
 }
 

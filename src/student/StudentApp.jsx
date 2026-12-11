@@ -47,7 +47,7 @@ function Evidence({ job }) {
   if (staffChecked(job))
     return (
       <p className="sa-evidence">
-        <ShieldCheck size={14} strokeWidth={1.75} /> Checked by the 1St-Role team · posted on {siteName(job.source)}
+        <ShieldCheck size={14} strokeWidth={1.75} /> {job.reviewedBy === "claude-agent" ? "Company checked by 1St-Role" : "Checked by the 1St-Role team"} · posted on {siteName(job.source)}
       </p>
     );
   return (
@@ -303,8 +303,16 @@ function JobPanel({ job, application, prefs, onClose, setStage, live, api, refre
           <div className="sa-check-title"><ShieldCheck {...ICON} /> What we checked</div>
           {staffChecked(job) ? (
             <>
-              <p>A 1St-Role team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
-              {viaLinkedIn(job) && (
+              {job.reviewedBy === "claude-agent" ? (
+                <p>
+                  This job is posted on LinkedIn. 1St-Role checked that {job.company} is a real company with its own website
+                  {hostOf(job.companyCareersUrl) ? <> ({hostOf(job.companyCareersUrl)})</> : null} that links to its LinkedIn, that the job title says it
+                  is for freshers, and that it is in India. Checked {ago(job.staffCheckedAt)}. Read the full job on LinkedIn before you apply.
+                </p>
+              ) : (
+                <p>A 1St-Role team member opened this job, confirmed the company is real, that freshers or 0–1 years can apply, and that it is in India. Checked {ago(job.staffCheckedAt)}.</p>
+              )}
+              {viaLinkedIn(job) && job.reviewedBy !== "claude-agent" && (
                 <p>
                   {job.company} takes applications through LinkedIn: its own careers page
                   {hostOf(job.companyCareersUrl) ? <> ({hostOf(job.companyCareersUrl)})</> : null} sends applicants there.
