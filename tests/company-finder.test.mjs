@@ -372,3 +372,12 @@ test("a page read before LinkedIn routes were noticed gets its route on the next
   assert.deepEqual(JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload).linkedin,
     { link: "https://www.linkedin.com/company/kizora/jobs/", page: "https://kizora.example/careers" });
 });
+
+test("names taken from page titles are recognised and replaced; real company names are kept", async () => {
+  const { poorName } = await import("../server/company-finder.mjs");
+  for (const name of ["Company", "Current Openings", "Custom Mobile App & Web Development Company in Coimbatore",
+    "Best IT Services Company in Pune for Startups and Enterprises", "www.example.com"])
+    assert.equal(poorName(name), true, name);
+  for (const name of ["Kizora Software", "Myvirtualdesks", "Tata Consultancy Services", "L&T Technology Services", "Digital Glyde"])
+    assert.equal(poorName(name), false, name);
+});

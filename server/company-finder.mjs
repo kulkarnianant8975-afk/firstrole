@@ -145,10 +145,13 @@ export function siteName(html, url) {
 }
 
 // True when the stored name came from a page title rather than the company.
-function poorName(name = "") {
+export function poorName(name = "") {
   const text = String(name).trim();
   return !text || genericName.test(text) || listingTitle.test(text) ||
-    /\b(?:details|openings?|engineer|developer|analyst|hiring|vacanc(?:y|ies))\b/i.test(text) || /^www\.|\.[a-z]{2,3}$/i.test(text);
+    /\b(?:details|openings?|engineer|developer|analyst|hiring|vacanc(?:y|ies))\b/i.test(text) || /^www\.|\.[a-z]{2,3}$/i.test(text) ||
+    // A bare word like "Company", or a description: "Web Development Company in Coimbatore".
+    /^(?:company|home|welcome|careers?|about)$/i.test(text) || /\b(?:company|services?|agency|solutions?)\s+in\s+[a-z]/i.test(text) ||
+    text.split(/\s+/).length > 6;
 }
 
 // Links on a company's page that send applicants to LinkedIn: its LinkedIn jobs
