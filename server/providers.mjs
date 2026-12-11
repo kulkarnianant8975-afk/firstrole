@@ -139,6 +139,12 @@ export async function careerContact(company, html) {
     type: published ? "Published recruiting email" : "Official careers page",
   };
 }
+// The date the hiring system says the job was published: Lever's createdAt,
+// Greenhouse's first_published.
+function feedPosted(raw, c) {
+  const at = c.provider === "lever" ? Number(raw.createdAt) : Date.parse(raw.first_published || "");
+  return Number.isFinite(at) && at > 0 ? { postedDate: new Date(at + 330 * 60_000).toISOString().slice(0, 10) } : {};
+}
 function normalize(raw, c, linked) {
   const title = c.provider === "greenhouse" ? raw.title : raw.text;
   const description = plain(
@@ -165,6 +171,7 @@ function normalize(raw, c, linked) {
     title,
     description,
     ...postingDates(description),
+    ...feedPosted(raw, c),
     track: roleFor(title || "", description),
     location: location || "Location not specified",
     employment: String(employment),

@@ -7,7 +7,7 @@ import {
 import { matchesJobSearch } from "../data";
 import {
   STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, applySiteName, viaLinkedIn, experienceLabel,
-  isRemote, matchesProfile, skillMatch, fitScore, profileCompleteness,
+  isRemote, matchesProfile, skillMatch, fitScore, profileCompleteness, postedAt, postedLabel,
 } from "./shared";
 import { pushSupport, deviceSubscription, enablePush, disablePush } from "./push";
 import "./student.css";
@@ -88,7 +88,7 @@ function JobCard({ job, stage, match, onOpen, onSave }) {
       </div>
       <Evidence job={job} />
       <div className="sa-job-foot">
-        <span><Clock size={13} strokeWidth={1.75} /> Checked {ago(job.staffCheckedAt || job.checkedAt)}</span>
+        <span><Clock size={13} strokeWidth={1.75} /> {postedLabel(job)}</span>
         {stage && <span className={`sa-stage sa-stage-${stage}`}>{stageLabel[stage]}</span>}
       </div>
     </article>
@@ -113,11 +113,11 @@ function JobsPage({ live, prefs, stageOf, open, save, goProfile }) {
       .filter((job) => track === "all" || job.track === track)
       .filter((job) => !city || String(job.location || "").toLowerCase().includes(city.toLowerCase()))
       .filter((job) => !remoteOnly || isRemote(job))
-      .filter((job) => Date.now() - (job.staffCheckedAt || job.checkedAt) <= maxAge)
+      .filter((job) => Date.now() - postedAt(job) <= maxAge)
       .filter((job) => !forMe || matchesProfile(job, prefs))
       .filter((job) => matchesJobSearch(job, query))
       .sort((a, b) => sort === "new"
-        ? (b.staffCheckedAt || b.checkedAt) - (a.staffCheckedAt || a.checkedAt)
+        ? postedAt(b) - postedAt(a)
         : fitScore(b, prefs) - fitScore(a, prefs));
   }, [jobs, track, city, remoteOnly, posted, forMe, query, sort, prefs]);
   const picks = useMemo(() => (prefs.track
@@ -182,12 +182,12 @@ function JobsPage({ live, prefs, stageOf, open, save, goProfile }) {
             </select>
           </label>
           <label>
-            Checked within
+            Posted within
             <select value={posted} onChange={(e) => setPosted(e.target.value)}>
               <option value="any">Any time</option>
-              <option value="1">24 hours</option>
               <option value="3">3 days</option>
               <option value="7">7 days</option>
+              <option value="14">14 days</option>
             </select>
           </label>
           <label className="sa-switch">
@@ -315,8 +315,8 @@ function JobPanel({ job, application, prefs, onClose, setStage, live, api, refre
             <>
               {job.quote && <blockquote>“{job.quote}”</blockquote>}
               <p>
-                Read on {hostOf(job.officialUrl) || "the employer’s own page"} {ago(job.checkedAt)}. Full-time, India, and no
-                experience requirement in the description.
+                {postedLabel(job)}. Read on {hostOf(job.officialUrl) || "the employer’s own page"} {ago(job.checkedAt)}: still open,
+                full-time, India, and no experience requirement in the description.
               </p>
             </>
           )}

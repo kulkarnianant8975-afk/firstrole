@@ -86,7 +86,7 @@ export function fitScore(job, prefs = {}) {
   else if (prefs.track && trackFits(job.track, prefs.track)) score += 35;
   if (matchesProfile(job, { ...prefs, track: null })) score += 25;
   score += (skillMatch(job, prefs) || 0) / 5;
-  score += Math.max(0, 7 - (Date.now() - (job.staffCheckedAt || job.checkedAt)) / 86400000);
+  score += Math.max(0, 7 - (Date.now() - postedAt(job)) / 86400000);
   return score;
 }
 
@@ -101,4 +101,16 @@ export function profileCompleteness(prefs = {}, resume) {
     Boolean(resume),
   ];
   return Math.round((parts.filter(Boolean).length / parts.length) * 100);
+}
+
+// When the employer posted the job; when it gives no date, when 1St-Role first found it.
+export function postedAt(job) {
+  const posted = Date.parse(String(job.postedDate || "").slice(0, 10));
+  return Number.isFinite(posted) ? posted : job.foundAt || job.staffCheckedAt || job.checkedAt;
+}
+export function postedLabel(job) {
+  const day = (ms) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  const posted = Date.parse(String(job.postedDate || "").slice(0, 10));
+  if (Number.isFinite(posted)) return `Posted ${day(posted)}`;
+  return `Found ${day(postedAt(job))} · posting date not given`;
 }

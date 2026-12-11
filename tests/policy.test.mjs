@@ -347,3 +347,24 @@ test("staff full-time confirmation is tied to the evidence it was given for", as
   assert.equal(keepFullTime(confirmed, { ...job, hash: "h2" }).fullTimeConfirmed, undefined);
   assert.equal(heldOnlyForFullTime(confirmed, now), false);
 });
+
+test("posting dates are read in the ways career pages write them", async () => {
+  const { postingDates } = await import("../server/policy.mjs");
+  assert.equal(postingDates("Date Opened 11/24/2026").postedDate, "2026-11-24");
+  assert.equal(postingDates("Posted 22 Oct 2026").postedDate, "2026-10-22");
+  assert.equal(postingDates("Posted on: 22nd October, 2026").postedDate, "2026-10-22");
+  assert.equal(postingDates("Date posted: October 22, 2026").postedDate, "2026-10-22");
+  assert.equal(postingDates("Last date to apply: 10 Jan 2027").closingDate, "2027-01-10");
+  assert.equal(postingDates("Apply by 31-12-2026").closingDate, "2026-12-31");
+  assert.equal(postingDates("Posted on 05/06/2026").postedDate, null); // day and month unclear
+  assert.equal(postingDates("Posted on 31/02/2026").dateConflict, true);
+});
+
+test("a job posted more than 30 days ago is hidden even with a later deadline", () => {
+  const today = new Date(now + 330 * 60000).toISOString().slice(0, 10);
+  const daysAgo = (n) => new Date(Date.parse(today) - n * 86400000).toISOString().slice(0, 10);
+  const old = assess({ ...good(), postedDate: daysAgo(50), closingDate: daysAgo(-30) }, now);
+  assert.equal(old.status, "review");
+  assert.match(old.reason, /more than 30 days ago/);
+  assert.equal(assess({ ...good(), postedDate: daysAgo(30) }, now).status, "verified");
+});

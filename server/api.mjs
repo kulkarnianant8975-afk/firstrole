@@ -234,6 +234,15 @@ async function createRun(db, id, owner, tasks, env = {}) {
   return db.prepare("SELECT * FROM runs WHERE id=? AND owner=?").bind(id, owner).first();
 }
 
+// Adds when 1St-Role first found each job, for jobs whose employer gives no posted date.
+async function withFoundAt(db, jobs) {
+  if (!jobs.length) return jobs;
+  const rows = await all(db, `SELECT job_id, MIN(first_seen_at) AS found FROM job_sources WHERE job_id IN (${
+    jobs.map(() => "?").join(",")}) GROUP BY job_id`, ...jobs.map((job) => job.id));
+  const found = new Map(rows.map((row) => [row.job_id, row.found]));
+  return jobs.map((job) => found.has(job.id) ? { ...job, foundAt: found.get(job.id) } : job);
+}
+
 async function executeTask(db, env, task) {
   if (task.type === "coverage") {
     return {
@@ -529,7 +538,7 @@ export async function handleAPI(request, env) {
       const page = rows.slice(0, rawLimit);
       const last = page.at(-1);
       return json({
-        jobs: page.map(decode).filter(job => visible(job, now)),
+        jobs: await withFoundAt(db, page.map(decode).filter(job => visible(job, now))),
         nextCursor: rows.length > rawLimit ? last.checked_at + ":" + last.id : null,
       });
     }
@@ -592,7 +601,7 @@ export async function handleAPI(request, env) {
       const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
       const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
       return json({
-        jobs: jobs.filter((j) => visible(j)),
+        jobs: await withFoundAt(db, jobs.filter((j) => visible(j))),
         review: (staff ? [...new Map([...jobs, ...reviewRows.map(decode), ...leadRows.map(decode)]
           .map((j) => [j.id, j])).values()] : [])
           .filter((j) => !visible(j))

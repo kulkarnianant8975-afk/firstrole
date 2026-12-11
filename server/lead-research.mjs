@@ -7,7 +7,7 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, keepFullTime, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
+import { plain, postingDates, assess, keepFullTime, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
   linkedInJobUrl } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
@@ -174,7 +174,13 @@ export async function officialJob(page, posting, company, env, discoveryUrl, job
   const verified = posting.readBy === "ai"
     ? squash(plain(again.html)).includes(squash(posting.description.slice(0, 600)))
     : JSON.stringify(jobObjects(again.html).find((item) => item.title === posting.title)) === JSON.stringify(posting);
-  const job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, jobUrl, posting, verified);
+  let job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, jobUrl, posting, verified);
+  // The AI copies the description, not the page's "Date opened" line: take the
+  // posted date from the page when it gives exactly one.
+  if (!job.postedDate) {
+    const page = postingDates(plain(again.html));
+    if (page.postedDate && !page.dateConflict) job = { ...job, postedDate: page.postedDate, postedDateFrom: "page" };
+  }
   return { ...job, provider: "official-page", discoveryUrl, sourcePosting: posting,
     ...(posting.readBy === "ai" ? { readBy: "ai" } : {}) };
 }

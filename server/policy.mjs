@@ -107,23 +107,50 @@ export function paymentDemand(text = "") {
 const zero =
   /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
 // Accept unambiguous calendar dates from official listing text only.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH = String.raw`(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
+// The ways career pages write a date: 2026-11-24, 24/11/2026, 11/24/2026, 24-11-2026,
+// 24 Nov 2026, 24th November, 2026, November 24, 2026.
+const DATE = String.raw`(\d{4}-\d{2}-\d{2}(?![\dT])|\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{1,2}(?:st|nd|rd|th)?\s+${MONTH},?\s+\d{4}|${MONTH}\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})`;
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+// One written date as YYYY-MM-DD. "invalid" for impossible dates; null when the
+// day and month cannot be told apart (05/06/2026).
+function readDate(text) {
+  const t = text.trim().toLowerCase();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let value;
+  if (m) value = iso(m[1], m[2], m[3]);
+  else if ((m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/))) {
+    const [a, b] = [Number(m[1]), Number(m[2])];
+    if (a > 12 && b <= 12) value = iso(m[3], b, a);
+    else if (b > 12 && a <= 12) value = iso(m[3], a, b);
+    else if (a === b) value = iso(m[3], a, b);
+    else return a > 12 && b > 12 ? "invalid" : null;
+  } else {
+    const month = MONTHS.findIndex((name) => t.includes(name)) + 1;
+    const day = Number(t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b(?!\d)/)?.[1]);
+    const year = t.match(/\b(\d{4})\b/)?.[1];
+    if (!month || !day || !year) return null;
+    value = iso(year, month, day);
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value ? value : "invalid";
+}
 export function postingDates(description) {
   function extract(label) {
-    const values = Array.from(description.matchAll(
-      new RegExp(label + String.raw`\s*:?\s*(\d{4}-\d{2}-\d{2})(?![\dT])`, "gi"),
-    ), (match) => match[1]);
+    const written = Array.from(description.matchAll(
+      new RegExp(label + String.raw`\s*[:\-–]?\s*` + DATE, "gi"),
+    ), (match) => readDate(match[1]));
+    const values = written.filter((value) => value !== null);
     if (!values.length) return { value: null, conflict: false };
     const value = values[0];
-    const timestamp = Date.parse(value);
-    const valid = Number.isFinite(timestamp) &&
-      new Date(timestamp).toISOString().slice(0, 10) === value;
-    const conflict = !valid || values.some((candidate) => candidate !== value);
+    const conflict = value === "invalid" || values.some((candidate) => candidate !== value);
     return { value: conflict ? null : value, conflict };
   }
 
   const opening = extract(String.raw`\b(?:applications open(?: on)?|opening date)`);
-  const posted = extract(String.raw`\b(?:posted on|posting date|date posted)`);
-  const closing = extract(String.raw`\b(?:apply by|application deadline|closing date|applications close(?: on)?)`);
+  const posted = extract(String.raw`\b(?:posted on|posting date|date posted|posted date|date opened|published on|posted)`);
+  const closing = extract(String.raw`\b(?:apply by|application deadline|closing date|applications close(?: on)?|last date(?: to apply)?(?: is)?)`);
   return {
     postedDate: posted.value,
     openingDate: opening.value,
@@ -199,6 +226,8 @@ export const LEAD_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
 // Only openings posted in the last few days are collected (FIRSTROLE_NEW_JOB_DAYS,
 // default 4). Jobs found earlier are kept and rechecked as before.
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Students see a job for at most this many days after the employer posted it.
+export const MAX_POSTED_DAYS = 30;
 export function newJobDays(env = {}) {
   const days = Number(env.FIRSTROLE_NEW_JOB_DAYS);
   return Number.isFinite(days) && days > 0 ? days : 4;
@@ -323,10 +352,12 @@ export function assess(job, now = Date.now()) {
   const today = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
   if (job.postedDate && String(job.postedDate).slice(0, 10) > today)
     return { status: "review", reason: "The employer's posted date is in the future." };
-  if (job.postedDate && !job.closingDate) {
+  // Fresher openings fill fast: a posting older than this is not shown, even
+  // when its deadline is later.
+  if (job.postedDate) {
     const postedMs = Date.parse(String(job.postedDate).slice(0, 10));
-    if (Number.isFinite(postedMs) && now - postedMs > 60 * 24 * 60 * 60 * 1000)
-      return { status: "review", reason: "The employer's posted date is older than 60 days without a closing deadline." };
+    if (Number.isFinite(postedMs) && Date.parse(today) - postedMs > MAX_POSTED_DAYS * DAY_MS)
+      return { status: "review", reason: `The employer posted this job on ${String(job.postedDate).slice(0, 10)}, more than ${MAX_POSTED_DAYS} days ago.` };
   }
   if (job.closingDate && job.closingDate < today)
     return { status: "rejected", reason: "The published application deadline has passed." };
