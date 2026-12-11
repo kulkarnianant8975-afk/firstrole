@@ -29,6 +29,7 @@ createServer(async (req, res) => {
     // Payment webhooks and resume PDFs are larger; everything else stays small.
     const limit = req.url === WEBHOOK_PATH ? 256_000
       : req.url.startsWith("/api/resume?") || req.url === "/api/resume" ? 2_200_000
+      : req.url === "/mcp" || req.url.startsWith("/mcp/") ? 64_000
       : 16000;
     const parts = [];
     let size = 0;

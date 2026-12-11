@@ -84,7 +84,7 @@ export async function companyId(website) {
   return digest(new URL(website).origin.toLowerCase());
 }
 
-async function addCompany(db, { name, website, careersUrl = null, source }) {
+export async function addCompany(db, { name, website, careersUrl = null, source }) {
   if (!validHTTPS(website) || notEmployer.test(new URL(website).hostname) || isCourseSite(website)) return false;
   const origin = new URL(website).origin + "/";
   const result = await db.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
@@ -502,7 +502,7 @@ async function readCareers(company, env, spend, now) {
 
 // Leads for the same job at the same company (from alerts or searches) are
 // folded into the official job, so they are not researched or checked twice.
-async function absorbLeads(db, job) {
+export async function absorbLeads(db, job) {
   const company = companyTokens(job.company);
   if (!company.length) return 0;
   const rows = (await db.prepare(`SELECT id, payload FROM jobs WHERE status='review'

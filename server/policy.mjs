@@ -136,6 +136,20 @@ function readDate(text) {
   const timestamp = Date.parse(value);
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === value ? value : "invalid";
 }
+// Every valid date written anywhere in the text, as YYYY-MM-DD.
+// A date like 09/12/2026 counts as both 9 December and 12 September: this only
+// checks that a date someone read off the page is really there.
+export function datesIn(text = "") {
+  const found = new Set();
+  for (const [, written] of String(text).matchAll(new RegExp(DATE, "gi"))) {
+    const value = readDate(written);
+    const both = written.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+    const options = value === null && both ? [iso(both[3], both[2], both[1]), iso(both[3], both[1], both[2])] : [value];
+    for (const option of options)
+      if (option && option !== "invalid" && new Date(Date.parse(option)).toISOString().slice(0, 10) === option) found.add(option);
+  }
+  return found;
+}
 export function postingDates(description) {
   function extract(label) {
     const written = Array.from(description.matchAll(

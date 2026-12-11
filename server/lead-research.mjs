@@ -163,7 +163,9 @@ export function aiPosting(job) {
   };
 }
 
-const squash = (text) => String(text).replace(/\s+/g, " ").trim().toLowerCase();
+// Words only: a passage copied from a page matches even when bullets, quotes or
+// line breaks came out differently.
+export const squash = (text) => String(text).toLowerCase().replace(/&amp;/g, "&").replace(/[^a-z0-9]+/g, " ").trim();
 
 // Reads an employer page a second time and builds the official job. Structured
 // data must be identical; AI-read text must still be on the page.

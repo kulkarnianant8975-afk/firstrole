@@ -9,12 +9,14 @@ const IST = 330 * 60 * 1000;
 // employers; both share this ledger with the web searches.
 // AI page reads are cheap (one short page each) and are what lets the agent read
 // small companies' careers pages, so they get the largest daily allowance.
-const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 150 };
+// "agent" counts job pages the Claude research agent hands in through MCP.
+const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 150, agent: 200 };
 const LIMIT_SETTINGS = {
   discovery: "FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY",
   research: "FIRSTROLE_RESEARCH_SEARCHES_PER_DAY",
   companies: "FIRSTROLE_COMPANY_SEARCHES_PER_DAY",
   ai: "FIRSTROLE_AI_PAGES_PER_DAY",
+  agent: "FIRSTROLE_AGENT_SUBMISSIONS_PER_DAY",
 };
 
 export function searchLimit(env, kind) {
