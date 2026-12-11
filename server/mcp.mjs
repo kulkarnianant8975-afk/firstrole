@@ -3,14 +3,14 @@
 // in the address: https://<site>/mcp/<key>. Signed-in staff may also call it.
 import { advanceDaily, isStaff } from "./api.mjs";
 import { digest } from "./policy.mjs";
-import { getBrief, submitJob, listJobs, removeJob, confirmFullTime, addCompanies, ToolError } from "./agent-tools.mjs";
+import { getBrief, submitJob, readPage, listJobs, removeJob, confirmFullTime, addCompanies, ToolError } from "./agent-tools.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = `1St-Role publishes verified full-time IT jobs for freshers in India.
 You are its research agent. Work like this:
 1. Call get_brief for today's rules, live jobs, held jobs and what was already submitted.
 2. Search the web city by city and track by track (Java, Python, Data Analyst, Software Engineer) for openings that freshers or 0–1 years can apply to, posted in the last few days, on employers' own careers pages or hiring systems. Use job sites only as hints: find the same job on the employer's own site.
-3. Open each job page and submit it with submit_job, copying passages exactly. 1St-Role re-reads the page and applies fixed rules; read the outcome and reason it returns.
+3. Open each employer page with read_page and submit vacancies with submit_job, copying passages exactly from read_page's text. 1St-Role re-reads the page and applies fixed rules; read the outcome and reason it returns.
 4. Use list_jobs(status "live") and remove_job for jobs that have closed, became old, or turn out to charge a fee or need experience.
 5. Use confirm_full_time for held jobs whose page shows a regular full-time role without saying "full-time".
 6. Add employers worth watching every day with add_companies.
@@ -46,6 +46,17 @@ const tools = [
       additionalProperties: false,
     },
     run: (db, env, args) => submitJob(db, env, args),
+  },
+  {
+    name: "read_page",
+    description: "Read an employer's page exactly as 1St-Role reads it (JavaScript pages are rendered). Returns the text that submit_job checks passages against, every date on the page, structured job postings, and links (careers and job links first). Always copy description_excerpt and experience_quote from this text, not from WebFetch, which summarises.",
+    inputSchema: {
+      type: "object",
+      properties: { url: str("The employer's page (https)."), offset: { type: "integer", minimum: 0, description: "For long pages: next_offset from the previous call." } },
+      required: ["url"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    run: (db, env, args) => readPage(db, env, args),
   },
   {
     name: "list_jobs",

@@ -373,6 +373,9 @@ export function assess(job, now = Date.now()) {
     if (Number.isFinite(postedMs) && Date.parse(today) - postedMs > MAX_POSTED_DAYS * DAY_MS)
       return { status: "review", reason: `The employer posted this job on ${String(job.postedDate).slice(0, 10)}, more than ${MAX_POSTED_DAYS} days ago.` };
   }
+  // A page with no posted date counts from when 1St-Role first found the job.
+  else if (Number.isFinite(job.firstFoundAt) && now - job.firstFoundAt > MAX_POSTED_DAYS * DAY_MS)
+    return { status: "review", reason: `The page gives no posted date and 1St-Role first found this job more than ${MAX_POSTED_DAYS} days ago.` };
   if (job.closingDate && job.closingDate < today)
     return { status: "rejected", reason: "The published application deadline has passed." };
   if (job.openingDate && job.openingDate > today)

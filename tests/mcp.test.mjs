@@ -26,7 +26,7 @@ test('MCP handshake, tool list and key in the address', async () => {
   assert.equal((await handleMCP(request('notifications/initialized', {}, { id: null }), env)).status, 202);
   const list = await (await handleMCP(request('tools/list', {}, { path: '/mcp/' + KEY, key: null }), env)).json();
   assert.deepEqual(list.result.tools.map((t) => t.name),
-    ['get_brief', 'submit_job', 'list_jobs', 'remove_job', 'confirm_full_time', 'add_companies', 'advance_daily_search']);
+    ['get_brief', 'submit_job', 'read_page', 'list_jobs', 'remove_job', 'confirm_full_time', 'add_companies', 'advance_daily_search']);
   assert.equal((await handleMCP(new Request('https://firstrole.test/mcp', { method: 'GET' }), env)).status, 405);
 });
 

@@ -11,6 +11,6 @@ mkdir -p "$HOME/runs"
 log="$HOME/runs/$(date +%Y-%m-%d-%H%M).log"
 timeout 75m "$HOME/.local/bin/claude" -p "$(cat "$HOME/research-prompt.md")" \
   --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config \
-  --allowedTools "WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies" \
+  --allowedTools "WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies" \
   > "$log" 2>&1 || echo "Run ended with status $?" >> "$log"
 find "$HOME/runs" -name '*.log' -mtime +30 -delete

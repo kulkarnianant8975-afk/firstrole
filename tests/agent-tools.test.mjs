@@ -124,3 +124,29 @@ test("a date written 09/12/2026 can be confirmed either way, but is not guessed"
   assert.deepEqual([...datesIn("Date Opened 09/12/2026")].sort(), ["2026-09-12", "2026-12-09"]);
   assert.equal(postingDates("Date Opened 09/12/2026").postedDate, null);
 });
+
+test("text copied from read_page is accepted by submit_job, even on a page with no date", async (t) => {
+  const url = "https://nodate.example/careers/python";
+  const html = `<html><head><title>Python Developer | No Date Ltd</title></head><body>
+    <div><h2>Python Developer</h2><p>Location: Nagpur</p>
+    <ul><li>Build REST APIs in Python &amp; Django for our clients' e-commerce platforms.</li>
+    <li>Write clean, tested code and review pull requests with the team.</li>
+    <li>Work with PostgreSQL, Redis and AWS every day.</li></ul>
+    <p>Experience: Fresher</p><p>Employment type: Full-time</p>
+    <a href="/careers">All openings</a></div></body></html>`;
+  const env = setup(t, { [url]: html });
+  const page = (await call(env, "read_page", { url })).data;
+  assert.equal(page.title, "Python Developer | No Date Ltd");
+  assert.deepEqual(page.dates_on_page, []);
+  assert.equal(page.links[0].text, "All openings");
+  const lines = page.text.split("\n");
+  const excerpt = lines.slice(lines.indexOf("Build REST APIs in Python & Django for our clients' e-commerce platforms."), lines.indexOf("Work with PostgreSQL, Redis and AWS every day.") + 1).join("\n");
+  const r = await call(env, "submit_job", { url, company: "No Date Ltd", title: "Python Developer", location: "Nagpur, Maharashtra",
+    description_excerpt: excerpt, experience_quote: "Experience: Fresher", employment_type: "Full-time" });
+  assert.equal(r.data.outcome, "published", r.data.reason);
+  const stored = JSON.parse(env.DB.sql.prepare("SELECT payload FROM jobs").get().payload);
+  assert.ok(Number.isFinite(stored.firstFoundAt));
+  const { assess } = await import("../server/policy.mjs");
+  const later = stored.firstFoundAt + 31 * 86400000;
+  assert.match(assess({ ...stored, checkedAt: later }, later).reason, /no posted date/);
+});

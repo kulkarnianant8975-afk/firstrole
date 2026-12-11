@@ -134,7 +134,10 @@ export async function submitJob(db, env, input, now = Date.now()) {
   const existing = await db.prepare("SELECT status,payload FROM jobs WHERE id=?").bind(job.id).first();
   if (existing?.status === "verified" && visible(decode(existing), now))
     return { outcome: "already_live", job_id: job.id };
-  if (existing) job = keepFullTime(JSON.parse(existing.payload), job);
+  const before = existing ? JSON.parse(existing.payload) : null;
+  if (before) job = keepFullTime(before, job);
+  // Pages without a posted date count their 30 days from when 1St-Role first found the job.
+  job = { ...job, firstFoundAt: before?.firstFoundAt || now };
   if (fullTimeReason && heldOnlyForFullTime({ ...job, ...assess(job), status: "review" }, now))
     job = { ...job, fullTimeConfirmed: { by: AGENT, at: now, hash: job.hash, reason: fullTimeReason } };
   job = decide(job);
@@ -145,6 +148,50 @@ export async function submitJob(db, env, input, now = Date.now()) {
     await addCompany(db, { name: company, website: careersUrl, careersUrl, source: "agent" });
   return { outcome: outcomeOf(job), reason: job.reason, job_id: job.id, track: job.track || null,
     posted: job.postedDate || null };
+}
+
+// A page as 1St-Role reads it: the same text that submit_job checks passages
+// against, the dates on it, any structured job postings, and its links.
+const BREAK = "\u0000";
+export async function readPage(db, env, input, now = Date.now()) {
+  const url = text(input.url, 2000);
+  if (!validHTTPS(url)) fail("url must be an https address.");
+  if (!companyLink(url)) fail("Use WebSearch or WebFetch for job sites; read_page is for employers' own pages.");
+  const ticket = await spendSearch(db, env, "agentPages", url + " " + now, { now });
+  if (!ticket.ok) fail("Today's page-reading limit is used up.");
+  let page;
+  try {
+    page = await readPublicPage(url, env);
+  } catch (error) {
+    fail(error instanceof BlockedError ? "The site refuses automated reading (robots.txt), so 1St-Role cannot use it." : "Could not open the page: " + error.message);
+  }
+  const html = String(page.html);
+  const lines = plain(html.replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|header|footer|ul|ol|table)>|<br\s*\/?>/gi, (tag) => tag + BREAK))
+    .split(BREAK).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const full = lines.join("\n");
+  const offset = Math.max(0, Number(input.offset) || 0);
+  const links = [];
+  const seen = new Set();
+  for (const [, href, label] of html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    let target;
+    try { target = new URL(href, page.url).href; } catch { continue; }
+    if (!/^https?:/.test(target) || seen.has(target)) continue;
+    seen.add(target);
+    links.push({ url: target, text: plain(label).replace(/\s+/g, " ").trim().slice(0, 80) });
+  }
+  const jobby = (link) => /career|job|opening|vacanc|position|hiring|apply|join|recruit|requisition/i.test(link.url + " " + link.text);
+  return {
+    url: page.url,
+    title: plain(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "").trim(),
+    dates_on_page: [...datesIn(plain(html))].sort(),
+    structured_job_postings: jobObjects(html).slice(0, 20).map((job) => ({
+      title: job.title, date_posted: job.datePosted || null, valid_through: job.validThrough || null,
+      employment_type: job.employmentType || null })),
+    text: full.slice(offset, offset + 15000),
+    text_length: full.length,
+    ...(full.length > offset + 15000 ? { next_offset: offset + 15000 } : {}),
+    links: [...links.filter(jobby), ...links.filter((link) => !jobby(link))].slice(0, 120),
+  };
 }
 
 export async function listJobs(db, input = {}, now = Date.now()) {
@@ -196,15 +243,17 @@ export async function confirmFullTime(db, env, input, now = Date.now()) {
 export async function addCompanies(db, input) {
   const list = Array.isArray(input.companies) ? input.companies.slice(0, 50) : [];
   if (!list.length) fail("companies must list at least one company.");
-  let added = 0;
-  const skipped = [];
+  const results = [];
   for (const item of list) {
     const name = text(item?.name, 120), website = text(item?.website, 2000), careers = text(item?.careers_url, 2000);
-    if (!name || !validHTTPS(website) || !companyLink(website)) { skipped.push(website || name); continue; }
-    if (await addCompany(db, { name, website, careersUrl: validHTTPS(careers) && companyLink(careers) ? careers : null, source: "agent" }))
-      added++;
+    if (!name || !validHTTPS(website) || !companyLink(website)) {
+      results.push({ name, website, result: "invalid: needs a name and the company's own https website" });
+      continue;
+    }
+    const added = await addCompany(db, { name, website, careersUrl: validHTTPS(careers) && companyLink(careers) ? careers : null, source: "agent" });
+    results.push({ name, website, result: added ? "added" : "already watched (or not an employer site)" });
   }
-  return { added, already_known_or_skipped: list.length - added, invalid: skipped };
+  return { added: results.filter((r) => r.result === "added").length, results };
 }
 
 export { ToolError };
