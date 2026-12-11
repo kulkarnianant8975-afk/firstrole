@@ -55,6 +55,9 @@ import AgentReport from "./AgentReport";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
+// Official jobs staff can publish now: fully checked, or held only because the
+// page never says full-time (staff confirm that).
+const readyToPublish = (j) => Boolean(j.eligibleForApproval || j.fullTimeOnly);
 const icons = {
   "Java Developer": Code2,
   "Python Developer": Braces,
@@ -289,6 +292,7 @@ function App() {
     [busy, setBusy] = useState(false),
     [mobile, setMobile] = useState(false),
     [reviewed, setReviewed] = useState(false),
+    [fullTimeOk, setFullTimeOk] = useState(false),
     [filterOpen, setFilterOpen] = useState(false),
     [reviewFilter, setReviewFilter] = useState("eligible"),
     [leadGroup, setLeadGroup] = useState("all"),
@@ -525,10 +529,12 @@ function App() {
         `/jobs/${encodeURIComponent(job.id)}/${approve ? "approve" : "recheck"}`,
         {
           reviewed,
+          ...(approve && job.fullTimeOnly && fullTimeOk ? { fullTimeConfirmed: true } : {}),
         },
       );
       setSelected(updated);
       setReviewed(false);
+      setFullTimeOk(false);
       await refresh();
       tell(updated.reason);
     } catch (e) {
@@ -871,8 +877,8 @@ function App() {
             >
               <ShieldCheck size={19} />
               <span>Verification review</span>
-              {data.review.some((j) => j.leadReady || j.eligibleForApproval) && (
-                <small>{data.review.filter((j) => j.leadReady || j.eligibleForApproval).length}</small>
+              {data.review.some((j) => j.leadReady || readyToPublish(j)) && (
+                <small>{data.review.filter((j) => j.leadReady || readyToPublish(j)).length}</small>
               )}
             </button>
             <button
@@ -1079,7 +1085,7 @@ function App() {
                     />
                     <Stat
                       label="Ready for approval"
-                      value={data.review.filter((j) => j.eligibleForApproval).length}
+                      value={data.review.filter(readyToPublish).length}
                       icon={CheckCircle2}
                       note="Passed official checks"
                       color="green"
@@ -1290,6 +1296,7 @@ function App() {
                           onOpen={() => {
                             setSelected(job);
                             setReviewed(false);
+                            setFullTimeOk(false);
                           }}
                         />
                       ))}
@@ -1488,8 +1495,8 @@ function App() {
             </>
           )}
           {isStaff && page === "review" && (() => {
-            const eligibleItems = data.review.filter((j) => j.eligibleForApproval);
-            const heldItems = data.review.filter((j) => j.status !== "rejected" && !j.eligibleForApproval);
+            const eligibleItems = data.review.filter(readyToPublish);
+            const heldItems = data.review.filter((j) => j.status !== "rejected" && !readyToPublish(j));
             const rejectedItems = data.review.filter((j) => j.status === "rejected");
             // Leads where the agent found a description come first: they take seconds to check.
             const researchOrder = { "needs-staff": 0, "not-found": 1 };
@@ -1610,7 +1617,7 @@ function App() {
                             <td>
                               <span
                                 className={`badge ${
-                                  j.eligibleForApproval
+                                  readyToPublish(j)
                                     ? "green"
                                     : j.status === "rejected"
                                       ? "red"
@@ -1619,6 +1626,8 @@ function App() {
                               >
                                 {j.eligibleForApproval
                                   ? "Ready"
+                                  : j.fullTimeOnly
+                                    ? "Confirm full-time"
                                   : j.status === "rejected"
                                     ? "Excluded"
                                     : "Held"}
@@ -1634,6 +1643,7 @@ function App() {
                                 onClick={() => {
                                   setSelected(j);
                                   setReviewed(false);
+                                  setFullTimeOk(false);
                                 }}
                               >
                                 Inspect <ArrowUpRight size={14} />
@@ -2506,7 +2516,9 @@ function App() {
                     ? `Published (${selected.reviewedBy || "verified"})`
                     : selected.eligibleForApproval
                       ? "Eligible for publish"
-                      : "Held / Excluded",
+                      : selected.fullTimeOnly
+                        ? "Fresher checks passed; the page does not say full-time"
+                        : "Held / Excluded",
                 ],
               ].map(([label, ok, detail]) => (
                 <div className="check-row" key={label}>
@@ -2677,6 +2689,24 @@ function App() {
             )}
             {isStaff && selected.status !== "verified" && selected.official && (
               <div className="review-controls">
+                {selected.fullTimeOnly && (
+                  <>
+                    <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+                      Every check passed, including fresher eligibility, but the company's page never
+                      says "full-time". Open the vacancy and publish only if it is a regular full-time job.
+                      If the page changes, your confirmation lapses and the job is held again.
+                    </p>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={fullTimeOk}
+                        onChange={(e) => setFullTimeOk(e.target.checked)}
+                      />
+                      I opened the vacancy: it is a full-time job, not an internship, apprenticeship,
+                      contract, freelance or part-time role.
+                    </label>
+                  </>
+                )}
                 <label>
                   <input
                     type="checkbox"
@@ -2696,7 +2726,7 @@ function App() {
                   </button>
                   <button
                     className="button primary"
-                    disabled={!reviewed || busy}
+                    disabled={!reviewed || busy || (selected.fullTimeOnly && !fullTimeOk)}
                     onClick={() => recheck(selected, true)}
                   >
                     Review & publish

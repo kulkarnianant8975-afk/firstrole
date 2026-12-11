@@ -327,3 +327,23 @@ test("a staff-checked LinkedIn job is shown with the LinkedIn link only when the
   assert.equal(studentApplyUrl(lead()), "https://examplestartup.in/careers/software-engineer");
   assert.equal(studentApplyUrl({ ...lead(), companyApplyUrl: undefined }), null);
 });
+
+test("staff full-time confirmation is tied to the evidence it was given for", async () => {
+  const { assess, heldOnlyForFullTime, keepFullTime, FULL_TIME_UNSTATED } = await import("../server/policy.mjs");
+  const now = Date.now();
+  const job = { official: true, sourceLinked: true, independentCheck: true, active: true, indiaEligible: true,
+    checkedAt: now, track: "Java Developer", title: "Java Developer", employment: "",
+    description: "Freshers are welcome. Java SQL.", hash: "h1", status: "review" };
+  assert.equal(assess(job, now).reason, FULL_TIME_UNSTATED);
+  assert.equal(heldOnlyForFullTime(job, now), true);
+  assert.equal(heldOnlyForFullTime({ ...job, checkedAt: now - 3 * 86400000 }, now), true);
+  assert.equal(heldOnlyForFullTime({ ...job, description: "Java SQL." }, now), false);
+  assert.equal(heldOnlyForFullTime({ ...job, description: "Full-time. Freshers are welcome." }, now), false);
+  const confirmed = { ...job, fullTimeConfirmed: { by: "owner", at: now, hash: "h1" } };
+  assert.equal(assess(confirmed, now).eligibleForApproval, true);
+  assert.equal(assess({ ...confirmed, staffReviewed: true }, now).status, "verified");
+  assert.equal(assess({ ...confirmed, hash: "h2" }, now).reason, FULL_TIME_UNSTATED);
+  assert.equal(keepFullTime(confirmed, { ...job }).fullTimeConfirmed.by, "owner");
+  assert.equal(keepFullTime(confirmed, { ...job, hash: "h2" }).fullTimeConfirmed, undefined);
+  assert.equal(heldOnlyForFullTime(confirmed, now), false);
+});

@@ -7,7 +7,7 @@
 //   - otherwise keeps it for staff with the evidence it found.
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
-import { plain, assess, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
+import { plain, assess, keepFullTime, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
   linkedInJobUrl } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
@@ -374,7 +374,12 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
         job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
         job = { ...job, ...assess(job) };
       }
-      const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
+      const existing = await db.prepare("SELECT status, payload FROM jobs WHERE id=?").bind(job.id).first();
+      // A staff full-time confirmation stays while the evidence is the same.
+      if (existing && existing.status !== "verified") {
+        const kept = keepFullTime(JSON.parse(existing.payload), job);
+        if (kept.fullTimeConfirmed) job = { ...kept, ...assess(kept) };
+      }
       if (existing?.status !== "verified")
         await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET status=excluded.status,checked_at=excluded.checked_at,payload=excluded.payload`)

@@ -474,6 +474,51 @@ test("daily recheck preserves unchanged approval and quarantines a changed posti
   assert.equal(stored.staffReviewed, false);
 });
 
+test("staff confirm full-time for an official fresher job whose page never says it", async (t) => {
+  const d = db();
+  const company = { company: "Example", provider: "greenhouse", board: "example", careerUrl: "https://employer.example/careers" };
+  const env = { DB: d, FIRSTROLE_STAFF_IDS: "owner", COMPANY_SOURCES: JSON.stringify([company]) };
+  let description = "Freshers are welcome. No prior experience is required. Java SQL.";
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.includes("/careers")) return new Response('<a href="https://boards.greenhouse.io/example">Jobs</a>');
+    const posting = { id: 123, title: "Java Developer", content: description, location: { name: "Pune, India" },
+      absolute_url: "https://boards.greenhouse.io/example/jobs/123" };
+    return Response.json(url.includes("/jobs/123") ? posting : { jobs: [posting] });
+  });
+  const run = await (await handleAPI(req("/runs", {}), env)).json();
+  await handleAPI(req(`/runs/${run.id}/advance`, {}), env);
+  const jobId = (await (await handleAPI(req("/state"), env)).json()).review[0].id;
+  const path = (action) => `/jobs/${encodeURIComponent(jobId)}/${action}`;
+  const held = await (await handleAPI(req(path("recheck"), {}), env)).json();
+  assert.equal(held.reason, "Full-time employment is not explicit in the source.");
+  let state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.review[0].fullTimeOnly, true);
+  // Approving without the confirmation leaves it held.
+  assert.equal((await (await handleAPI(req(path("approve"), { reviewed: true }), env)).json()).status, "review");
+  const approved = await (await handleAPI(req(path("approve"), { reviewed: true, fullTimeConfirmed: true }), env)).json();
+  assert.equal(approved.status, "verified");
+  assert.equal(approved.fullTimeConfirmed.by, "owner");
+  assert.match(approved.reason, /staff confirmed it is full-time/);
+  state = await (await handleAPI(req("/state"), env)).json();
+  assert.equal(state.jobs.length, 1);
+  // An unchanged page keeps it live on the daily recheck.
+  await advanceDaily(env);
+  assert.equal(JSON.parse(d.sql.prepare("SELECT payload FROM jobs WHERE id=?").get(jobId).payload).status, "verified");
+  await advanceDaily(env);
+  d.sql.prepare("DELETE FROM runs WHERE owner=?").run("__firstrole_daily__");
+  // A changed page cancels the confirmation.
+  description += " Work from our Pune office.";
+  await advanceDaily(env);
+  const stored = JSON.parse(d.sql.prepare("SELECT payload FROM jobs WHERE id=?").get(jobId).payload);
+  assert.equal(stored.status, "review");
+  assert.equal(stored.fullTimeConfirmed, undefined);
+  // The confirmation cannot publish a job held for another reason.
+  description = "Java SQL. Must have 2 years of professional experience.";
+  await handleAPI(req(path("recheck"), {}), env);
+  assert.equal((await handleAPI(req(path("approve"), { reviewed: true, fullTimeConfirmed: true }), env)).status, 409);
+});
+
 test("finishing yesterday's interrupted run still requests today's search", async (t) => {
   const d = db(), now = Date.now();
   const day = new Date(now + 330 * 60000 - 86400000).toISOString().slice(0, 10);

@@ -277,6 +277,28 @@ export function companyLink(url) {
 }
 // "Permanent" is how many Indian companies say full-time.
 const fullTime = /\bfull.?time\b|\bpermanent\b(?!\s+(?:resident|residency|address|account))|\bon.?roll\b/i;
+export const FULL_TIME_UNSTATED = "Full-time employment is not explicit in the source.";
+// A staff member confirmed full-time for exactly this evidence; a changed page
+// (new hash) cancels it.
+const fullTimeByStaff = (job) =>
+  Boolean(job.fullTimeConfirmed?.by && job.hash && job.fullTimeConfirmed.hash === job.hash);
+// Keeps a staff full-time confirmation on a re-read job whose evidence did not change.
+export function keepFullTime(old, fresh) {
+  if (old?.fullTimeConfirmed && old.fullTimeConfirmed.hash === fresh.hash && fresh.hash)
+    return { ...fresh, fullTimeConfirmed: old.fullTimeConfirmed };
+  const { fullTimeConfirmed, ...rest } = fresh;
+  return rest;
+}
+// True when the only thing holding an official job is that its page never says
+// full-time: every other check, fresher eligibility included, passes. Evidence
+// age is ignored because approving re-reads the page.
+export function heldOnlyForFullTime(job, now = Date.now()) {
+  if (!job.official || job.status === "rejected" || !job.hash || fullTimeByStaff(job)) return false;
+  const current = { ...job, checkedAt: now };
+  if (assess(current, now).reason !== FULL_TIME_UNSTATED) return false;
+  const confirmed = { ...current, staffReviewed: false, fullTimeConfirmed: { by: "check", hash: job.hash } };
+  return assess(confirmed, now).eligibleForApproval === true;
+}
 export function assess(job, now = Date.now()) {
   const t = plain(job.description),
     title = job.title || "";
@@ -345,11 +367,8 @@ export function assess(job, now = Date.now()) {
     };
   if (job.applicationConcern)
     return { status: "review", reason: job.applicationConcern };
-  if (!fullTime.test(job.employment + " " + t))
-    return {
-      status: "review",
-      reason: "Full-time employment is not explicit in the source.",
-    };
+  if (!fullTime.test(job.employment + " " + t) && !fullTimeByStaff(job))
+    return { status: "review", reason: FULL_TIME_UNSTATED };
   const conflict = experienceConflict(t);
   if (conflict) return { status: "review", reason: conflict };
   const match = t.match(zero)?.[0] ||
@@ -369,8 +388,9 @@ export function assess(job, now = Date.now()) {
     };
   return {
     status: "verified",
-    reason:
-      "Explicit fresher eligibility, official source and staff review confirmed.",
+    reason: fullTimeByStaff(job) && !fullTime.test(job.employment + " " + t)
+      ? "Explicit fresher eligibility, official source and staff review confirmed; staff confirmed it is full-time."
+      : "Explicit fresher eligibility, official source and staff review confirmed.",
     quote: match,
   };
 }

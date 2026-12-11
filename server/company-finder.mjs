@@ -5,7 +5,7 @@
 // The list grows from the Google Sheet contacts, from a few daily web searches
 // for IT companies in Indian cities, from company websites the research searches
 // come across, and from company names in job alerts.
-import { assess, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks } from "./policy.mjs";
+import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks } from "./policy.mjs";
 import { jobObjects } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
@@ -608,7 +608,12 @@ export async function checkCompanies(db, env, { limit = 40, now = Date.now() } =
         job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
         job = { ...job, ...assess(job) };
       }
-      const existing = await db.prepare("SELECT status FROM jobs WHERE id=?").bind(job.id).first();
+      const existing = await db.prepare("SELECT status, payload FROM jobs WHERE id=?").bind(job.id).first();
+      // A staff full-time confirmation stays while the evidence is the same.
+      if (existing && existing.status !== "verified") {
+        const kept = keepFullTime(JSON.parse(existing.payload), job);
+        if (kept.fullTimeConfirmed) job = { ...kept, ...assess(kept) };
+      }
       jobs++;
       // A job already live keeps its record; the daily recheck looks after it.
       if (existing?.status === "verified") {

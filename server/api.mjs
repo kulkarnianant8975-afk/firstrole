@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -256,6 +256,7 @@ async function executeTask(db, env, task) {
         : old.provider && old.board && old.requisitionId && old.provider !== "official-html"
           ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
           : (() => { throw new Error("The approved employer source is no longer configured."); })();
+      fresh = keepFullTime(old, fresh);
       const autoApprove = env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" &&
         assess(fresh).eligibleForApproval === true;
       fresh.staffReviewed = autoApprove || Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);
@@ -611,6 +612,8 @@ export async function handleAPI(request, env) {
             // A job from LinkedIn, Naukri or the web that staff can check by hand.
             leadReady: !j.official && j.status !== "rejected" &&
               validHTTPS(j.discoveryUrl) && !leadExclusion(j) && !leadTooOld(j, env),
+            // An official fresher job whose page never says full-time: staff confirm it.
+            fullTimeOnly: heldOnlyForFullTime(j),
           })),
         runs: (staff ? runs : []).map((r) => ({
           ...decode(r),
@@ -822,6 +825,13 @@ export async function handleAPI(request, env) {
         throw err(e.message, 409);
       }
       const unchanged = Boolean(old.hash && old.hash === fresh.hash);
+      fresh = keepFullTime(old, fresh);
+      // Staff may confirm full-time only for a job held for that reason alone.
+      if (check[2] === "approve" && body.fullTimeConfirmed === true && unchanged) {
+        if (!heldOnlyForFullTime({ ...fresh, status: old.status }))
+          throw err("Only a job held just because its page does not say full-time can be confirmed this way.", 409);
+        fresh.fullTimeConfirmed = { by: owner, at: Date.now(), hash: fresh.hash };
+      }
       fresh.staffReviewed = unchanged &&
         (old.staffReviewed || (check[2] === "approve" && assess(fresh).eligibleForApproval === true));
       if (fresh.staffReviewed) fresh.reviewedBy = check[2] === "approve" ? owner : old.reviewedBy;
