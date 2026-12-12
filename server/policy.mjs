@@ -51,6 +51,12 @@ const softwareTitle =
 const softwareWord = /software|developer|programmer|\bsde\b|backend|back.end|full.?stack|\bweb\b|application/;
 const computerWork =
   /\b(?:software|computer science|information technology|programming|coding|developer|java|python|sql|cse|mca|bca)\b|\bb\.?\s?(?:tech|e)\.?\s*\(?(?:cs|cse|it)\b/;
+// AI and ML engineering, data engineering and BI titles belong to the data tracks.
+// "AI Security Engineer" and "AI Product ..." are not; neither is "Data Network Engineer".
+const aiTitle =
+  /\b(?:ai|ml|ai\s*\/\s*ml|ml\s*\/\s*ai|gen\s*ai|generative\s+ai|artificial\s+intelligence|deep\s+learning|nlp|llm|computer\s+vision|mlops)\s+(?:engineer|developer|trainee|associate)\b/;
+const dataEngineerTitle = /\b(?:big\s+)?data\s+engineer(?:ing)?\b(?!\s*(?:team\s+)?(?:lead|manager))|\bbig\s+data\s+developer\b/;
+const biTitle = /\bpower\s*bi\b|\btableau\b|\bbi\s+(?:developer|analyst|engineer)\b|\bbusiness\s+data\s+analyst\b/;
 // Our other stacks, by title. A role word is needed so "React course" is not a job.
 const roleWord = /developer|engineer|programmer|fresher|trainee|associate|graduate|intern/;
 const dotnetTitle = /(?:^|[^a-z])(?:\.net|dotnet|asp\.net|c#)(?![a-z])/;
@@ -66,9 +72,12 @@ export function roleFor(title, description = "") {
   const s = title.toLowerCase(),
     d = description.toLowerCase();
   if (notTrackWork.test(s)) return null;
-  if (/data\s*(scientist|science)|machine learning/.test(s))
+  if (/data\s*(scientist|science)|machine learning/.test(s) || aiTitle.test(s) || dataEngineerTitle.test(s))
     return "Data Science";
-  if (/data\s*analyst|business intelligence|analytics analyst/.test(s))
+  if (/data\s*analyst|business intelligence|analytics analyst/.test(s) || biTitle.test(s))
+    return "Data Analyst";
+  // "Associate Business Analyst" is a data job when the work is SQL, Excel or BI.
+  if (/\bbusiness\s+analyst\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|data analysis)\b/.test(d))
     return "Data Analyst";
   // "Junior Analyst – Data Process": an analyst title whose work is data tools.
   if (/\banalyst\b/.test(s) && /\bdata\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|reports?)\b/.test(d))
@@ -233,7 +242,7 @@ export function experienceConflict(text) {
 // Titles worth a staff check: IT work in or near our tracks, never
 // mechanical, sales or hardware roles that share words like "engineer".
 const itTitle =
-  /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|sql|trainee|graduate engineer|associate engineer|dotnet|c#|react|angular|vue|javascript|node|frontend|front-end|mern|mean|web|qa|sdet|tester|testing|test engineer|quality assurance)\b|\.net\b/i;
+  /\b(?:software|developer|programmer|sde|backend|back-end|full.?stack|python|java|data|analyst|analytics|machine learning|ml|ai|scientist|business intelligence|bi|power bi|tableau|sql|artificial intelligence|deep learning|nlp|llm|gen ai|data engineer|databricks|trainee|graduate engineer|associate engineer|dotnet|c#|react|angular|vue|javascript|node|frontend|front-end|mern|mean|web|qa|sdet|tester|testing|test engineer|quality assurance)\b|\.net\b/i;
 const notItTitle =
   /\b(?:mechanical|civil|electrical|hvac|chassis|structural|automotive|piping|plumbing|cad|catia|solidworks|manufacturing|production|maintenance|site engineer|sales|account executive|marketing|clearance|handler|animator|artist|game|gpu|hardware|vlsi|rtl|emulation|embedded|firmware|asic|analog|rf|teacher|trainer|recruit\w*)\b/i;
 export function outsideTracks(title = "") {
@@ -248,7 +257,7 @@ export const levelledTitle =
   /\b(?:engineer|developer|analyst|scientist|sde)\s*[-–]?\s*(?:ii|iii|iv|v|[2-9])\b(?!\s*(?:openings?|positions?|vacanc\w*|posts?|nos?\b|years?|yrs?))/i;
 // Mid-level and senior markers in a title: "Staff", "Engineer II", "Development Engineer 3".
 const experiencedTitle =
-  /\b(?:senior|sr\.?|lead|principal|manager|staff|architect|director|head|vp)\b/i;
+  /\b(?:senior|sr\.?|lead|leader|principal|manager|staff|architect|director|head|vp)\b/i;
 // Search results for fresher keywords are often guides, salary pages and listicles.
 const articleTitle =
   /\b(?:how to|salary|salaries|resume|cv format|interview questions|roadmap|guide|tips|training|course|certification|learning path|career path|become an?|what is|syllabus|companies hiring|top|vacancies|jobs\s+(?:in|for)|fresher jobs|skills (?:do|you)|^(?:what|which|why|where)|\d+\+?\s+(?:\w+\s+){0,3}jobs)\b|\?/i;

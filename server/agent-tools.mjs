@@ -10,7 +10,7 @@ import { jobObjects, embeddedJobText, zohoJobs } from "./lead-intake.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
-import { addCompany, absorbLeads } from "./company-finder.mjs";
+import { addCompany, absorbLeads, markAgentRead } from "./company-finder.mjs";
 
 export const AGENT = "claude-agent";
 const DAY = 24 * 60 * 60 * 1000;
@@ -55,6 +55,7 @@ const massRecruiter = /\b(?:tcs|tata consultancy|infosys|wipro|accenture|cogniza
 // LinkedIn alert carries.
 export const fresherTitle = /\b(?:freshers?|fresh\s+graduates?|trainee|graduate\s+(?:engineer|developer|analyst|software)|entry.level|new\s+grads?|campus|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
 const LEAD_RETRY = 7 * DAY;
+const COMPANY_REREAD = 20 * 60 * 60 * 1000;
 const leadKey = (job) => squash(job.company || "") + "|" + squash(job.title || "");
 // Leads from alerts and searches that the agent should find on company sites:
 // in our tracks, recent, not tried in the last week. Fresher titles and smaller
@@ -82,9 +83,10 @@ export async function getBrief(db, env, now = Date.now()) {
   const submitted = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE json_extract(payload,'$.foundBy')=?
     AND checked_at>=? ORDER BY checked_at DESC LIMIT 200`).bind(AGENT, now - 14 * DAY).all()).results.map(decode);
   const usage = (await searchUsage(db, env, now)).agent;
-  // Employers 1St-Role watches whose careers pages list vacancies in our tracks.
+  // Employers 1St-Role watches whose careers pages list vacancies in our tracks and
+  // that the agent has not opened in the last 20 hours.
   const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
-    ORDER BY checked_at DESC LIMIT 150`).all()).results;
+    AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<? ORDER BY checked_at DESC`).bind(now - COMPANY_REREAD).all()).results;
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
@@ -102,7 +104,8 @@ export async function getBrief(db, env, now = Date.now()) {
     live_jobs: live.map(brief),
     held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
     held_reasons: reasons,
-    watched_companies_with_openings: watched.map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
+    companies_waiting: watched.length,
+    watched_companies_with_openings: watched.slice(0, 150).map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
     leads_waiting: leads.length,
     leads_to_find_on_company_sites: leads.slice(0, 100).map(({ job, track, fresher, big }) => ({
       job_id: job.id, company: job.company, title: job.title, track, location: job.location,
@@ -203,6 +206,7 @@ export async function readPage(db, env, input, now = Date.now()) {
   } catch (error) {
     fail(error instanceof BlockedError ? "The site refuses automated reading (robots.txt), so 1St-Role cannot use it." : "Could not open the page: " + error.message);
   }
+  await markAgentRead(db, [url, page.url], now);
   const html = String(page.html);
   const lines = plain(html.replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|header|footer|ul|ol|table)>|<br\s*\/?>/gi, (tag) => tag + BREAK))
     .split(BREAK).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);

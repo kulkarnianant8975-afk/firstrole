@@ -137,10 +137,10 @@ test("each job page read from a sitemap employer is listed with what happened to
     "https://jobs.citi.example/sitemap.xml": `<urlset>
       <url><loc>https://jobs.citi.example/job/pune/java-developer/287/300</loc></url>
       <url><loc>https://jobs.citi.example/job/pune/python-developer/287/200</loc></url>
-      <url><loc>https://jobs.citi.example/job/pune/data-engineer/287/100</loc></url></urlset>`,
+      <url><loc>https://jobs.citi.example/job/pune/data-network-engineer/287/100</loc></url></urlset>`,
     "https://jobs.citi.example/job/pune/java-developer/287/300": page("Java Developer", "Qualifications: 5&#43; years of relevant experience", day(0)),
     "https://jobs.citi.example/job/pune/python-developer/287/200": page("Python Developer", "Build services.", day(10)),
-    "https://jobs.citi.example/job/pune/data-engineer/287/100": page("Data Engineer", "Build pipelines.", day(0)),
+    "https://jobs.citi.example/job/pune/data-network-engineer/287/100": page("Data Network Engineer", "Configure routers and switches.", day(0)),
   };
   t.mock.method(globalThis, "fetch", async (input) => site[String(input)] !== undefined
     ? new Response(site[String(input)], { headers: { "content-type": "text/html" } })
@@ -153,7 +153,7 @@ test("each job page read from a sitemap employer is listed with what happened to
   const saved = JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload);
   assert.deepEqual(saved.progress, { jobs: 3, unread: 0 });
   assert.deepEqual(saved.log.map((entry) => [entry.title, entry.tone]), [
-    ["Java Developer", "bad"], ["Python Developer", "muted"], ["Data Engineer", "muted"]]);
+    ["Java Developer", "bad"], ["Python Developer", "muted"], ["Data Network Engineer", "muted"]]);
   assert.match(saved.log[0].result, /5\+ years/);
   assert.match(saved.log[1].result, /more than 4 days ago/);
   assert.equal(saved.log[2].result, "Not one of our tracks");

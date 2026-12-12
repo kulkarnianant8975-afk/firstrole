@@ -103,6 +103,24 @@ function siteOf(hostname) {
   return labels.slice(-take).join(".");
 }
 
+// The research agent read a page: mark the watched company it belongs to (its careers
+// page, or any page on its own website), so the agent's brief stops listing it for a day.
+export async function markAgentRead(db, urls, now = Date.now()) {
+  const pages = urls.filter(validHTTPS).map((url) => new URL(url));
+  if (!pages.length) return 0;
+  const rows = (await db.prepare("SELECT id, website, careers_url FROM companies WHERE status='ok'").all()).results;
+  const base = (url) => url.replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  let marked = 0;
+  for (const row of rows) {
+    const own = validHTTPS(row.website) && !hiringSystemHost.test(new URL(row.website).hostname) ? siteOf(new URL(row.website).hostname) : null;
+    const careers = validHTTPS(row.careers_url) ? base(row.careers_url) : null;
+    if (!pages.some((page) => (own && siteOf(page.hostname) === own) || (careers && base(page.href).startsWith(careers)))) continue;
+    await db.prepare("UPDATE companies SET payload=json_set(payload,'$.agentReadAt',?) WHERE id=?").bind(now, row.id).run();
+    marked++;
+  }
+  return marked;
+}
+
 // The careers link on a company's home page: an address or a link text that says
 // careers, a careers subdomain, or the company's account on a hiring system.
 export function careersLink(html, baseUrl) {
@@ -561,7 +579,8 @@ export async function checkCompanies(db, env, { limit = 40, now = Date.now() } =
       // Same page as at the last full read: nothing new to read.
       counts.unchanged++;
       const { linkedin: _, ...rest } = saved;
-      await db.prepare("UPDATE companies SET name=?,checked_at=?,next_check_at=?,payload=? WHERE id=?")
+      await db.prepare(`UPDATE companies SET name=?,checked_at=?,next_check_at=?,
+        payload=json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')) WHERE id=?`)
         .bind(name, Date.now(), now + (RECHECK[company.status] || DAY),
           JSON.stringify({ ...rest, ...(result.linkedin ? { linkedin: result.linkedin } : {}), unchangedSince: saved.unchangedSince || now }),
           company.id).run();
@@ -652,7 +671,8 @@ export async function checkCompanies(db, env, { limit = 40, now = Date.now() } =
     for (const entry of log)
       if (!entry.result) Object.assign(entry, { result: "Not one of our tracks", tone: "muted" });
     const earlier = saved.log || [];
-    await db.prepare("UPDATE companies SET name=?,status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,payload=? WHERE id=?")
+    await db.prepare(`UPDATE companies SET name=?,status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,
+      payload=json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')) WHERE id=?`)
       .bind(name, result.status, result.careersUrl || null, Date.now(), now + (result.nextCheckIn ?? RECHECK[result.status] ?? DAY),
         JSON.stringify({ ...result.keep, jobs, note: result.note || null, log: [...log, ...earlier].slice(0, LOG_SIZE) }),
         company.id).run();

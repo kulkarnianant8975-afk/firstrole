@@ -244,6 +244,13 @@ for (const [title, description, track] of [
   ["Automation Test Engineer", "Selenium.", "Software Tester"],
   [".NET Developer Fresher", "", ".NET Developer"],
   ["Associate Software Engineer", "C#, ASP.NET MVC and SQL Server.", ".NET Developer"],
+  ["Junior AI/ML Engineer", "", "Data Science"],
+  ["Generative AI Engineer", "", "Data Science"],
+  ["Gen AI Developer", "", "Data Science"],
+  ["Associate Data Engineer", "", "Data Science"],
+  ["Power BI Developer", "", "Data Analyst"],
+  ["BI Analyst", "", "Data Analyst"],
+  ["Associate Business Analyst", "SQL, Excel and Power BI dashboards.", "Data Analyst"],
 ])
   test(`general software title is in a track: ${title} / ${description || "no description"}`, () =>
     assert.equal(roleFor(title, description), track));
@@ -255,6 +262,10 @@ for (const [title, description] of [
   ["Junior Software Developer", "Flutter mobile apps."],
   ["Quality Engineer", "Manufacturing plant inspections."],
   ["Test Engineer", "Automotive ECU validation."],
+  ["AI Security Engineer", ""],
+  ["Data Network Engineer", ""],
+  ["Business Analyst", "Gather requirements from stakeholders."],
+  ["Data Science Trainer", ""],
 ])
   test(`not a general software job for our students: ${title} / ${description || "no description"}`, () =>
     assert.equal(roleFor(title, description), null));

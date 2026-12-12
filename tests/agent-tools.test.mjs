@@ -242,3 +242,26 @@ test("Zoho Recruit pages: jobs kept as page data can be read and submitted", asy
   assert.ok(!result.error, result.data);
   assert.equal(result.data.outcome, "published", JSON.stringify(result.data));
 });
+
+test("a watched company leaves the brief once the agent reads its careers page, and stays off when the checker rewrites it", async (t) => {
+  const env = setup(t, {
+    "https://punesoft.example/careers": "<html><body><h1>Careers</h1><a href='/careers/java-developer'>Java Developer</a></body></html>",
+    "https://jobs.lever.co/nagpurlabs/123": "<html><body><h1>Python Developer</h1></body></html>",
+  });
+  const add = (id, name, website, careers) => env.DB.sql.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+    VALUES (?,?,?,?,'agent','ok',1,1,'{}')`).run(id, name, website, careers);
+  add("a", "Pune Soft", "https://punesoft.example/", "https://punesoft.example/careers");
+  add("b", "Nagpur Labs", "https://nagpurlabs.example/", "https://jobs.lever.co/nagpurlabs");
+  add("c", "Other Lever Co", "https://otherco.example/", "https://jobs.lever.co/otherco");
+  assert.equal((await call(env, "get_brief", {})).data.companies_waiting, 3);
+  assert.ok(!(await call(env, "read_page", { url: "https://punesoft.example/careers" })).error);
+  // A job page on a hiring system counts for that company only, not every company on it.
+  assert.ok(!(await call(env, "read_page", { url: "https://jobs.lever.co/nagpurlabs/123" })).error);
+  // The free checker rewrites the payload; the agent's read is kept.
+  env.DB.sql.prepare("UPDATE companies SET payload=json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')) WHERE id='a'")
+    .run(JSON.stringify({ jobs: 2 }));
+  const brief = (await call(env, "get_brief", {})).data;
+  assert.equal(brief.companies_waiting, 1);
+  assert.deepEqual(brief.watched_companies_with_openings.map((c) => c.company), ["Other Lever Co"]);
+  assert.equal(JSON.parse(env.DB.sql.prepare("SELECT payload FROM companies WHERE id='a'").get().payload).jobs, 2);
+});

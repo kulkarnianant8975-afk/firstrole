@@ -10,8 +10,9 @@ export FIRSTROLE_MCP_TOKEN="$(cat "$HOME/.firstrole-mcp-token")"
 mkdir -p "$HOME/runs"
 log="$HOME/runs/$(date +%Y-%m-%d-%H%M).log"
 TOOLS="WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies,mcp__firstrole__report_lead,mcp__firstrole__publish_linkedin_job"
-# Leads still waiting in the queue, asked of 1St-Role over 127.0.0.1.
-leads_waiting() {
+# Work still waiting (leads, plus watched companies not opened today), asked of
+# 1St-Role over 127.0.0.1.
+work_waiting() {
   python3 - <<'PY'
 import json, os, urllib.request
 body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_brief", "arguments": {}}}).encode()
@@ -20,14 +21,15 @@ req = urllib.request.Request("http://127.0.0.1:8790/mcp", data=body, headers={
     "authorization": "Bearer " + os.environ["FIRSTROLE_MCP_TOKEN"]})
 try:
     result = json.load(urllib.request.urlopen(req, timeout=60))["result"]
-    print(json.loads(result["content"][0]["text"]).get("leads_waiting", 0))
+    brief = json.loads(result["content"][0]["text"])
+    print(int(brief.get("leads_waiting", 0)) + int(brief.get("companies_waiting", 0)))
 except Exception:
     print(0)
 PY
 }
 # Every step goes to the .jsonl trace; the .log keeps the final summary.
-# A session that ends while leads are still waiting is followed by another, up to
-# 3 sessions and 100 minutes in all.
+# A session that ends while leads or watched companies are still waiting is followed
+# by another, up to 3 sessions and 100 minutes in all.
 started=$(date +%s)
 for session in 1 2 3; do
   left=$(( 100 * 60 - ($(date +%s) - started) ))
@@ -35,12 +37,12 @@ for session in 1 2 3; do
   prompt="$(cat "$HOME/research-prompt.md")"
   [ "$session" -gt 1 ] && prompt="$prompt
 
-This is continuation session $session of this run: an earlier session stopped while leads were still waiting. Call get_brief and carry on with step 4, then 5 and 6."
+This is continuation session $session of this run: an earlier session stopped while leads or watched companies were still waiting. Call get_brief and carry on with step 4 (leads_to_find_on_company_sites), then 5 (watched_companies_with_openings) and 6."
   echo "== session $session" >> "$log"
   timeout "$left" "$HOME/.local/bin/claude" -p "$prompt" --output-format stream-json --verbose \
     --mcp-config "$HOME/firstrole-mcp.json" --strict-mcp-config --allowedTools "$TOOLS" --disallowedTools "Agent,Task" \
     >> "$log.jsonl" 2>>"$log.err" || echo "Session ended with status $?" >> "$log"
-  [ "$(leads_waiting)" -gt 0 ] || break
+  [ "$(work_waiting)" -gt 0 ] || break
 done
 python3 - "$log.jsonl" >> "$log" <<'PY'
 import json, sys

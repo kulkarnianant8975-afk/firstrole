@@ -9,15 +9,17 @@ This is a long working session. Do NOT stop early, and do not stop to summarise
 half-way. You are done only when ALL of these are true:
   - every lead in leads_to_find_on_company_sites has ended in submit_job,
     publish_linkedin_job or report_lead,
-  - every company in watched_companies_with_openings has had EVERY vacancy in our
-    tracks opened (not a sample: if a careers page lists 70 fresher jobs, open all 70),
+  - watched_companies_with_openings is empty (companies_waiting is 0) and every
+    company you opened had EVERY vacancy in our tracks opened (not a sample: if a
+    careers page lists 70 fresher jobs, open all 70),
   - you have made at least 20 more web searches for new employers (step 6),
-  - a final get_brief shows no lead you have not handled.
+  - a final get_brief shows leads_waiting 0 and companies_waiting 0.
 Only finish earlier if a tool says a daily limit is used up. Do all the work yourself,
 one step after another: do not hand parts of it to helper agents.
 
-Tracks (get_brief has the list): Java Developer, Python Developer, Data Science,
-Data Analyst, Software Engineer, .NET Developer, Web Developer (React, Angular,
+Tracks (get_brief has the list): Java Developer, Python Developer, Data Science
+(also AI/ML, Gen AI and data engineer roles), Data Analyst (also Power BI, Tableau,
+BI and data-focused business analyst roles), Software Engineer, .NET Developer, Web Developer (React, Angular,
 Vue, JavaScript, Node, MERN/MEAN, frontend, full-stack), Software Tester (manual or
 automation testing, QA, SDET).
 
@@ -72,9 +74,12 @@ Steps
    finish the list, call get_brief again: if new leads appear, keep going.
 
 5. watched_companies_with_openings: these employers' careers pages already list
-   vacancies in our tracks. read_page each careers page, open EVERY vacancy in our
-   tracks (use offset to read long pages to the end), and submit the ones freshers
-   can apply to. Do not stop after a few: finish each company before the next.
+   vacancies in our tracks, and you have not opened them in the last 20 hours
+   (companies_waiting says how many in all; the list shows up to 150). read_page
+   each careers page, open EVERY vacancy in our tracks (use offset to read long
+   pages to the end), and submit the ones freshers can apply to. Do not stop after
+   a few: finish each company before the next. Reading a company's careers page
+   takes it off the list, so call get_brief again when you finish the list.
 
 6. New employers from the web. Work through city x track combinations you have not
    covered today. Cities: Pune, Bengaluru, Hyderabad, Mumbai, Navi Mumbai, Thane,
