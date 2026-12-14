@@ -601,7 +601,8 @@ export async function handleAPI(request, env) {
       const preferenceRow = await db.prepare("SELECT payload FROM preferences WHERE owner=?").bind(owner).first();
       const preferences = preferenceRow ? JSON.parse(preferenceRow.payload) : defaultPreferences;
       return json({
-        jobs: await withFoundAt(db, jobs.filter((j) => visible(j))),
+        // The label students see ("0–2 yrs") follows today's rules, not what was stored.
+        jobs: await withFoundAt(db, jobs.filter((j) => visible(j)).map((j) => ({ ...j, experienceBand: assess(j).experienceBand || null }))),
         review: (staff ? [...new Map([...jobs, ...reviewRows.map(decode), ...leadRows.map(decode)]
           .map((j) => [j.id, j])).values()] : [])
           .filter((j) => !visible(j))

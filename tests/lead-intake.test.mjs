@@ -44,7 +44,7 @@ test('approved employer catalog discovers exact fresher listings and drops delis
  applicationForm='<label>Aadhaar Number *</label><label>Aadhaar Front *</label>';
  assert.match((await inspectOfficialHTML(source,url)).reason,/government ID documents/);
  applicationForm='Apply with your résumé.';
- vacancy.experienceRequirements='0–2 years';
+ vacancy.experienceRequirements='0–3 years';
  assert.equal((await inspectOfficialHTML(source,url)).eligibleForApproval,undefined);
  listed=false;
  assert.deepEqual((await discoverOfficialHTML(source)).jobs,[]);

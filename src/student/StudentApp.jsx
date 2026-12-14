@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { matchesJobSearch } from "../data";
 import {
-  STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, applySiteName, viaLinkedIn, experienceLabel,
+  STAGES, stageLabel, TRACKS, ago, hostOf, safeLink, staffChecked, applyLink, applySiteName, viaLinkedIn, experienceLabel, wider,
   isRemote, matchesProfile, skillMatch, fitScore, profileCompleteness, postedAt, postedLabel,
 } from "./shared";
 import { pushSupport, deviceSubscription, enablePush, disablePush } from "./push";
@@ -212,13 +212,30 @@ function JobsPage({ live, prefs, stageOf, open, save, goProfile }) {
       </div>
 
       {shown.length ? (
-        <div className="sa-grid">
-          {shown.map((job, i) => (
-            <div key={job.id} className="sa-rise" style={{ "--i": Math.min(i, 8) }}>
-              <JobCard job={job} stage={stageOf[job.id]} match={skillMatch(job, prefs)} onOpen={() => open(job)} onSave={() => save(job)} />
+        <>
+          {shown.some((job) => !wider(job)) && (
+            <div className="sa-grid">
+              {shown.filter((job) => !wider(job)).map((job, i) => (
+                <div key={job.id} className="sa-rise" style={{ "--i": Math.min(i, 8) }}>
+                  <JobCard job={job} stage={stageOf[job.id]} match={skillMatch(job, prefs)} onOpen={() => open(job)} onSave={() => save(job)} />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+          {shown.some(wider) && (
+            <section className="sa-wider" aria-labelledby="wider-title">
+              <h2 id="wider-title">Also open to freshers · 0–2 years</h2>
+              <p>These employers ask for 0–2 years of experience, so freshers can apply. Read the requirements before applying.</p>
+              <div className="sa-grid">
+                {shown.filter(wider).map((job, i) => (
+                  <div key={job.id} className="sa-rise" style={{ "--i": Math.min(i, 8) }}>
+                    <JobCard job={job} stage={stageOf[job.id]} match={skillMatch(job, prefs)} onOpen={() => open(job)} onSave={() => save(job)} />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       ) : (
         <div className="sa-empty">
           <Search size={26} strokeWidth={1.5} />

@@ -212,13 +212,18 @@ export function postingDates(description) {
   };
 }
 
-// "0–1 years" is the usual Indian way to say freshers can apply. Wider ranges
-// such as 0–2 years stay held.
+// "0–1 years" is the usual Indian way to say freshers can apply. "0–2 years" also
+// takes freshers; students see those jobs marked "0–2 yrs" in their own section.
+// Wider ranges (0–3 years and up) stay held.
 const zeroToOne = /\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi;
+const zeroToTwo = /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/gi;
+export function experienceBand(text = "") {
+  return /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/i.test(plain(text)) ? "0-2" : null;
+}
 // Fail closed on ranges, contradictory clauses, written numbers and months.
 // Human review cannot override these rules.
 export function experienceConflict(text) {
-  const t = text.replace(zeroToOne, " zerotoone ");
+  const t = text.replace(zeroToOne, " zerotoone ").replace(zeroToTwo, " zerototwo ");
   const numeric =
     /\b(?:[1-9]\d?(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d?|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d?\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
   if (numeric.test(t))
@@ -268,7 +273,7 @@ export function leadExclusion({ title = "", location = "" } = {}) {
   if (experiencedTitle.test(title) || levelledTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
     return "Alert title indicates an experienced role or internship.";
   if (articleTitle.test(title)) return "This is an article or course page, not a vacancy.";
-  if (experienceInTitle.test(title.replace(zeroToOne, " "))) return "The title asks for more than 0–1 years of experience.";
+  if (experienceInTitle.test(title.replace(zeroToOne, " ").replace(zeroToTwo, " "))) return "The title asks for more than 0–1 years of experience.";
   if (outsideTracks(title)) return "The title is outside our IT tracks.";
   const place = location.trim();
   if (place && !indiaPlace.test(place) && !/^(?:remote|hybrid|on-?site|location to confirm|india eligibility to confirm)$/i.test(place))
@@ -325,6 +330,7 @@ function staffCheckedLead(job, t, now) {
   return {
     status: "verified",
     reviewTier: "staff-checked",
+    experienceBand: experienceBand(t),
     reason: job.reviewedBy === "claude-agent"
       ? "Checked by 1St-Role's research agent: the company's own website is real and links to its LinkedIn, the job title says it is for freshers, and it is in India. Read the full job on LinkedIn before applying."
       : job.applyRoute === "linkedin"
@@ -464,8 +470,10 @@ export function assess(job, now = Date.now()) {
   if (conflict) return { status: "review", reason: conflict };
   // "Python Developer – Fresher" in the title is an explicit statement too.
   const freshTitle = /\bfreshers?\b/i.test(title) && !/\bexperienced\b|\/\s*exp/i.test(title) ? title : null;
+  const band = experienceBand(t);
   const match = t.match(zero)?.[0] || freshTitle ||
-    (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null);
+    (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null) ||
+    (band ? t.match(/\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b[^.;]{0,60}/i)[0].trim() : null);
   if (!match)
     return {
       status: "review",
@@ -478,6 +486,7 @@ export function assess(job, now = Date.now()) {
         "Official checks passed. Staff must review all requirements before publication.",
       eligibleForApproval: true,
       quote: match,
+      experienceBand: band,
     };
   return {
     status: "verified",
@@ -485,6 +494,7 @@ export function assess(job, now = Date.now()) {
       ? "Explicit fresher eligibility, official source and staff review confirmed; staff confirmed it is full-time."
       : "Explicit fresher eligibility, official source and staff review confirmed.",
     quote: match,
+    experienceBand: band,
   };
 }
 export function visible(job, now = Date.now()) {

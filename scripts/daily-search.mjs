@@ -8,6 +8,7 @@ import { collectLeads } from "../server/collection.mjs";
 import { validHTTPS } from "../server/policy.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { backupDaily } from "./backup.mjs";
+import { sendHealthReport } from "./health-report.mjs";
 import { findCompanies, findAlertCompanies, rememberCompanies, checkCompanies } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
 import { sendDailyAlerts } from "../server/job-alerts.mjs";
@@ -111,6 +112,9 @@ do {
     if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
     const signups = await sendRegistrationNotices(env.DB, env).catch((error) => ({ error: error.message }));
     if (!signups.skipped && signups.sent !== 0) console.log(JSON.stringify({ signups }));
+    const health = await sendHealthReport(env.DB, env, { dbPath: process.env.FIRSTROLE_DB_PATH || ".local/preview.sqlite" })
+      .catch((error) => ({ error: error.message }));
+    if (!health.skipped) console.log(JSON.stringify({ health }));
     const notes = await (async () => ({
       jobs: await notifyNewJobs(env.DB, env, { policyVersion: POLICY_VERSION }),
       saved: await notifyClosedSaved(env.DB),

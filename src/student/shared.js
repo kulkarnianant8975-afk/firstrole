@@ -62,8 +62,11 @@ export const applyLink = (job) => safeLink(job.officialUrl) ||
   (!staffChecked(job) ? null : job.applyRoute === "linkedin" ? (viaLinkedIn(job) ? safeLink(job.discoveryUrl) : null)
     : safeLink(job.companyApplyUrl));
 export const applySiteName = (job) => viaLinkedIn(job) ? "LinkedIn" : hostOf(applyLink(job)) || "the employer's site";
+// "0–2 years" jobs take freshers too; they are shown in their own section, marked.
+export const wider = (job) => job.experienceBand === "0-2";
 export const experienceLabel = (job) =>
-  staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher · 0–1 yrs" : "Fresher";
+  wider(job) ? "Freshers can apply · 0–2 yrs"
+    : staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher · 0–1 yrs" : "Fresher";
 export const isRemote = (job) => /\bremote\b/i.test(`${job.location || ""} ${job.mode || ""}`);
 
 export function matchesProfile(job, prefs = {}) {

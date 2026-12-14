@@ -9,7 +9,7 @@ const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = `1St-Role publishes verified full-time IT jobs for freshers in India.
 You are its research agent. Work like this:
 1. Call get_brief for today's rules, live jobs, held jobs, waiting leads and what was already submitted.
-2. Work through leads_to_find_on_company_sites: find each on the company's own site and submit it, publish a fresher-titled LinkedIn-only lead with publish_linkedin_job, or close it with report_lead. Then search the web city by city and track by track (see tracks in get_brief) for openings that freshers or 0–1 years can apply to, on employers' own careers pages or hiring systems. Use job sites only as hints.
+2. Work through leads_to_find_on_company_sites: find each on the company's own site and submit it, publish a fresher-titled LinkedIn-only lead with publish_linkedin_job, or close it with report_lead. Then search the web city by city and track by track (see tracks in get_brief) for openings that freshers (0, 0–1 or 0–2 years) can apply to, on employers' own careers pages or hiring systems. Use job sites only as hints.
 3. Open each employer page with read_page and submit vacancies with submit_job, copying passages exactly from read_page's text. 1St-Role re-reads the page and applies fixed rules; read the outcome and reason it returns.
 4. Use list_jobs(status "live") and remove_job for jobs that have closed, became old, or turn out to charge a fee or need experience.
 5. Use confirm_full_time for held jobs whose page shows a regular full-time role without saying "full-time".
@@ -36,7 +36,7 @@ const tools = [
         title: str("The job title as written on the page."),
         location: str("City and state in India, or 'Remote – India', as on the page."),
         description_excerpt: str("At least 150 characters copied word for word from the job description: one continuous passage."),
-        experience_quote: str("The exact sentence on the page that says freshers or 0–1 years can apply."),
+        experience_quote: str("The exact sentence on the page that says freshers, 0–1 years or 0–2 years can apply."),
         posted_date: str("YYYY-MM-DD, only if the page shows the date it was posted."),
         employment_type: str("As written on the page, e.g. 'Full-time' or 'Permanent'."),
         full_time_reason: str("Only when the page never says full-time: what on the page shows it is a regular full-time job."),

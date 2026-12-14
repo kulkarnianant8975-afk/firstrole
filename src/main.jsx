@@ -138,7 +138,8 @@ function matchesPreferences(job, preferences) {
 }
 const staffChecked = (job) => job.reviewTier === "staff-checked";
 const experienceLabel = (job) =>
-  staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
+  job.experienceBand === "0-2" ? "Fresher / 0–2 Yrs"
+    : staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
 // A lead found on LinkedIn: only these can use the LinkedIn route.
 const linkedInLead = (job) => {
   const link = safeLink(job?.discoveryUrl);

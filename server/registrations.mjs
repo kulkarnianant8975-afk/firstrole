@@ -9,7 +9,7 @@ import { POLICY_VERSION } from "./legal.mjs";
 const escape = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const MAX_PER_EMAIL = 200;
 
-function adminEmails(env) {
+export function adminEmails(env) {
   return String(env.FIRSTROLE_ADMIN_EMAILS || env.FIRSTROLE_STAFF_EMAILS || "")
     .split(",").map((value) => value.trim().toLowerCase()).filter((value) => /^[^@\s]+@[^@\s]+$/.test(value));
 }

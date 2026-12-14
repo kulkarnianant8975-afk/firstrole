@@ -45,7 +45,7 @@ const QUERIES = [
 const RESULT_PAGES = 2;
 // Sites that list other companies or jobs, never an employer's own website.
 const notEmployer =
-  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.com|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|ambitionbox\.com|justdial\.com|sulekha\.com|indiamart\.com|clutch\.co|goodfirms\.co|zaubacorp\.com|tofler\.in|crunchbase\.com|tracxn\.com|wikipedia\.org|youtube\.com|facebook\.com|instagram\.com|quora\.com|reddit\.com|medium\.com|freshersworld\.com|jobaaj\.com|hirist\.tech|iimjobs\.com|github\.com|google\.com|economictimes\.indiatimes\.com|business-standard\.com|yourstory\.com|inc42\.com|simplyhired\.[a-z.]+|hiredoor\.in|gullyhire\.in|weekday\.works|workindia\.in|placementindia\.com|quikr\.com|interviewbit\.com|faceprep\.in|builtin[a-z]*\.(?:com|in)|myinternships\.in|hirearrive\.in|productbased\.in|askbengaluru\.com|businessmatters\.in|mapmyhyd\.com|tcsion\.com|lpu\.in|jooble\.org|careerjet\.[a-z.]+|adzuna\.[a-z.]+|freshersnow\.com|fresherslive\.com|offcampusjobs4u\.com|jobsarkari\.com|sarkariresult\.com|[a-z-]+\.(?:ac|edu|gov|nic)\.in)$/i;
+  /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|internshala\.com|shine\.com|timesjobs\.com|monster\.com|apna\.co|cutshort\.io|instahyre\.com|wellfound\.com|ambitionbox\.com|justdial\.com|sulekha\.com|indiamart\.com|clutch\.co|goodfirms\.co|zaubacorp\.com|tofler\.in|crunchbase\.com|tracxn\.com|wikipedia\.org|youtube\.com|facebook\.com|instagram\.com|quora\.com|reddit\.com|medium\.com|freshersworld\.com|jobaaj\.com|hirist\.tech|iimjobs\.com|github\.com|google\.com|economictimes\.indiatimes\.com|business-standard\.com|yourstory\.com|inc42\.com|simplyhired\.[a-z.]+|hiredoor\.in|gullyhire\.in|weekday\.works|workindia\.in|placementindia\.com|quikr\.com|interviewbit\.com|faceprep\.in|builtin[a-z]*\.(?:com|in)|myinternships\.in|hirearrive\.in|productbased\.in|askbengaluru\.com|businessmatters\.in|mapmyhyd\.com|tcsion\.com|lpu\.in|jooble\.org|careerjet\.[a-z.]+|adzuna\.[a-z.]+|freshersnow\.com|fresherslive\.com|offcampusjobs4u\.com|jobsarkari\.com|sarkariresult\.com|news\.ycombinator\.com|ycombinator\.com|jobfound\.org|thejobcompany\.co\.in|elitmus\.com|jobcode\.in|techjobalert\.in|freejobshunt\.in|takeofftalent\.com|job4freshers\.co\.in|fresherflow\.in|talentd\.in|careersat\.tech|carrerlift\.in|lastminuteai\.in|rezifi\.[a-z.]+|kitjob\.in|findmyjobss\.[a-z.]+|hirejobs\.in|apify\.com|vestaff\.com|scoutit\.[a-z.]+|quikhire\.[a-z.]+|careerxperts\.com|mhtechin\.com|[a-z-]+\.(?:ac|edu|gov|nic)\.in)$/i;
 // Hiring systems companies use for their careers pages. A link to one from the
 // company's own site is the company's careers page.
 const hiringSystemHost =
@@ -169,6 +169,8 @@ export function siteName(html, url) {
 export function poorName(name = "") {
   const text = String(name).trim();
   return !text || genericName.test(text) || listingTitle.test(text) ||
+    // Pieces of a page title: "at SUPERCODE®", "in IT Services", "End-to-End IT Services | DEV IT".
+    /^(?:at|in)\s/i.test(text) || /\|/.test(text) || /\bsoftware development\b/i.test(text) ||
     /\b(?:details|openings?|engineer|developer|analyst|hiring|vacanc(?:y|ies))\b/i.test(text) || /^www\.|\.[a-z]{2,3}$/i.test(text) ||
     // A bare word like "Company", or a description: "Web Development Company in Coimbatore".
     /^(?:company|home|welcome|careers?|about)$/i.test(text) || /\b(?:company|services?|agency|solutions?)\s+in\s+[a-z]/i.test(text) ||
@@ -551,10 +553,24 @@ export async function absorbLeads(db, job) {
   return absorbed;
 }
 
+// Job boards, staffing firms and course sellers that reached the list before they were
+// blocked: they leave it for good (status not-employer, never checked again).
+export async function dropNonEmployers(db, now = Date.now()) {
+  const rows = (await db.prepare("SELECT id, website, careers_url FROM companies WHERE status<>'not-employer'").all()).results;
+  const bad = (url) => { try { return notEmployer.test(new URL(url).hostname) || isCourseSite(url); } catch { return false; } };
+  let dropped = 0;
+  for (const row of rows.filter((r) => bad(r.website) || (r.careers_url && bad(r.careers_url)))) {
+    await db.prepare("UPDATE companies SET status='not-employer', next_check_at=? WHERE id=?").bind(now + 3650 * DAY, row.id).run();
+    dropped++;
+  }
+  return dropped;
+}
+
 export async function checkCompanies(db, env, { limit = 40, now = Date.now() } = {}) {
+  const dropped = await dropNonEmployers(db, now);
   const due = (await db.prepare("SELECT * FROM companies WHERE next_check_at<=? ORDER BY next_check_at ASC LIMIT ?")
     .bind(now, limit).all()).results;
-  const counts = { checked: 0, unchanged: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, waiting: 0,
+  const counts = { dropped, checked: 0, unchanged: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, waiting: 0,
     errors: 0, pagesRead: 0, old: 0, leadsAbsorbed: 0 };
   const spend = async (kind, query) => {
     const ticket = await spendSearch(db, env, kind, query, { now });

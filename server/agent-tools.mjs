@@ -56,10 +56,14 @@ const massRecruiter = /\b(?:tcs|tata consultancy|infosys|wipro|accenture|cogniza
 export const fresherTitle = /\b(?:freshers?|fresh\s+graduates?|trainee|graduate\s+(?:engineer|developer|analyst|software)|entry.level|new\s+grads?|campus|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
 const LEAD_RETRY = 7 * DAY;
 const COMPANY_REREAD = 20 * 60 * 60 * 1000;
+// read_page returns a page in parts this long, so one long page does not fill the agent's memory.
+const PAGE_CHUNK = 8000;
 const leadKey = (job) => squash(job.company || "") + "|" + squash(job.title || "");
 // Leads from alerts and searches that the agent should find on company sites:
 // in our tracks, recent, not tried in the last week. Fresher titles and smaller
-// companies first, then the newest.
+// companies first, then the newest. Large employers' portals block reading and
+// their alert jobs are rarely for freshers, so only their fresher-titled jobs are
+// given to the agent (those can still go out through the LinkedIn route).
 export function agentLeads(rows, env, now = Date.now()) {
   const seen = new Set();
   return rows
@@ -69,6 +73,7 @@ export function agentLeads(rows, env, now = Date.now()) {
     .map((job) => ({ job, track: TRACKS.includes(job.track) ? job.track : roleFor(job.title || "", job.description || "") }))
     .filter(({ job, track }) => track && !seen.has(leadKey(job)) && seen.add(leadKey(job)))
     .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || "") }))
+    .filter(({ fresher, big }) => fresher || !big)
     .sort((a, b) => (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
 }
 
@@ -85,8 +90,10 @@ export async function getBrief(db, env, now = Date.now()) {
   const usage = (await searchUsage(db, env, now)).agent;
   // Employers 1St-Role watches whose careers pages list vacancies in our tracks and
   // that the agent has not opened in the last 20 hours.
+  const pageOf = (c) => String(c.careers_url || c.website).replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
   const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
-    AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<? ORDER BY checked_at DESC`).bind(now - COMPANY_REREAD).all()).results;
+    AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<? ORDER BY checked_at DESC`).bind(now - COMPANY_REREAD).all()).results
+    .filter((c, i, list) => list.findIndex((other) => pageOf(other) === pageOf(c)) === i);
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
@@ -94,7 +101,7 @@ export async function getBrief(db, env, now = Date.now()) {
     tracks: TRACKS,
     rules: [
       "The job page must be on the company's own website or its hiring system (Greenhouse, Lever, Zoho Recruit, Keka, Darwinbox, Workday and the like). Never LinkedIn, Naukri, Indeed, Internshala or other job sites, blogs or 'job alert' sites.",
-      "The page must say freshers can apply, or 0 years / 0–1 years. '0–2 years', '1+ years' and similar are held.",
+      "The page must say freshers can apply, or 0 years / 0–1 years / 0–2 years (0–2 year jobs are shown marked '0–2 yrs'). '0–3 years', '1+ years' and similar are held.",
       `The employer must have posted it within ${MAX_POSTED_DAYS} days. Prefer jobs from the last 7 days; give the posted date shown on the page.`,
       "Full-time, in India (or remote from India). Not an internship, apprenticeship, contract, freelance or part-time role.",
       "No fee, deposit, training charge, bond or keeping original certificates.",
@@ -128,7 +135,7 @@ export async function submitJob(db, env, input, now = Date.now()) {
   if (!companyLink(url)) fail("That address is a job site or social network. Find the same job on the company's own website or hiring system.");
   if (!company || !title || !location) fail("company, title and location are required.");
   if (excerpt.length < MIN_EXCERPT) fail(`description_excerpt must be at least ${MIN_EXCERPT} characters copied from the page.`);
-  if (!quote) fail("experience_quote is required: the exact sentence that says freshers or 0–1 years can apply.");
+  if (!quote) fail("experience_quote is required: the exact sentence that says freshers, 0–1 years or 0–2 years can apply.");
   if (postedDate && !/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) fail("posted_date must be YYYY-MM-DD.");
   // Only a submission 1St-Role stored blocks a repeat: a refused one can be corrected and sent again.
   const stored = await db.prepare("SELECT status,payload FROM jobs WHERE id=?").bind(await digest(url)).first();
@@ -208,7 +215,7 @@ export async function readPage(db, env, input, now = Date.now()) {
   }
   await markAgentRead(db, [url, page.url], now);
   const html = String(page.html);
-  const lines = plain(html.replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|header|footer|ul|ol|table)>|<br\s*\/?>/gi, (tag) => tag + BREAK))
+  const lines = plain(html.replace(/<(nav|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<\/(?:p|div|li|h[1-6]|tr|section|article|header|footer|ul|ol|table)>|<br\s*\/?>/gi, (tag) => tag + BREAK))
     .split(BREAK).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean);
   const embedded = embeddedJobText(html);
   // Zoho Recruit list pages do not link each job; its own page is /jobs/Careers/<id>/<title>.
@@ -230,14 +237,15 @@ export async function readPage(db, env, input, now = Date.now()) {
   return {
     url: page.url,
     title: plain(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "").trim(),
-    dates_on_page: [...datesIn(plain(html))].sort(),
+    dates_on_page: [...datesIn(plain(html))].sort().slice(-15),
     structured_job_postings: jobObjects(html).slice(0, 20).map((job) => ({
       title: job.title, date_posted: job.datePosted || null, valid_through: job.validThrough || null,
       employment_type: job.employmentType || null })),
-    text: full.slice(offset, offset + 15000),
+    text: full.slice(offset, offset + PAGE_CHUNK),
     text_length: full.length,
-    ...(full.length > offset + 15000 ? { next_offset: offset + 15000 } : {}),
-    links: [...links.filter(jobby), ...links.filter((link) => !jobby(link))].slice(0, 120),
+    ...(full.length > offset + PAGE_CHUNK ? { next_offset: offset + PAGE_CHUNK } : {}),
+    // Links come with the first part only: job and careers links, then a few others.
+    ...(offset ? {} : { links: [...links.filter(jobby).slice(0, 80), ...links.filter((link) => !jobby(link)).slice(0, 10)] }),
   };
 }
 

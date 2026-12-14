@@ -265,3 +265,13 @@ test("a watched company leaves the brief once the agent reads its careers page, 
   assert.deepEqual(brief.watched_companies_with_openings.map((c) => c.company), ["Other Lever Co"]);
   assert.equal(JSON.parse(env.DB.sql.prepare("SELECT payload FROM companies WHERE id='a'").get().payload).jobs, 2);
 });
+
+test("large employers' leads reach the agent only when the title says fresher", async () => {
+  const { agentLeads } = await import("../server/agent-tools.mjs");
+  const now = Date.now();
+  const lead = (id, company, title) => ({ id, company, title, track: "Java Developer", status: "review", official: false,
+    discoveryUrl: `https://www.linkedin.com/jobs/view/${id}/`, location: "Pune", checkedAt: now - 1000 });
+  const ids = agentLeads([lead("1", "HCLTech", "Java Developer"), lead("2", "HCLTech", "Java Developer Fresher"),
+    lead("3", "Pune Soft", "Java Developer")], {}, now).map(({ job }) => job.id);
+  assert.deepEqual(ids.sort(), ["2", "3"]);
+});

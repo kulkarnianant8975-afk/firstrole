@@ -419,3 +419,18 @@ test("a careers page with many job links is read to the end over several checks"
   assert.equal(JSON.parse(company.payload).complete, true);
   assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM jobs").get().n, 30);
 });
+
+test("job boards and staffing sites leave the watched list for good; page-title names are poor", async () => {
+  const { dropNonEmployers, poorName } = await import("../server/company-finder.mjs");
+  const d = db();
+  const add = (id, website, careers) => d.sql.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+    VALUES (?,?,?,?,'agent','ok',1,1,'{}')`).run(id, id, website, careers);
+  add("hn", "https://news.ycombinator.com/", "https://news.ycombinator.com/jobs");
+  add("jll", "https://www.jll.co.in/", "https://thejobcompany.co.in/job-category/internships");
+  add("real", "https://punesoft.example/", "https://punesoft.example/careers");
+  assert.equal(await dropNonEmployers(d), 2);
+  assert.deepEqual(d.sql.prepare("SELECT id FROM companies WHERE status='ok'").all().map((r) => r.id), ["real"]);
+  for (const name of ["at SUPERCODE®", "in IT Services & Technology", "End-to-End IT Services | DEV IT", "Software Development in Mumbai"])
+    assert.equal(poorName(name), true, name);
+  assert.equal(poorName("Talentica Software"), false);
+});
