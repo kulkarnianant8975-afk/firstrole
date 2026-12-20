@@ -4,7 +4,7 @@
 // own, checks that every passage and date is really there, and applies the same
 // fixed rules as for every other job. The agent decides; the rules still gate.
 import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible,
-  TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace } from "./policy.mjs";
+  TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace, recruiterCompany } from "./policy.mjs";
 import { officialJob, recheckOfficialPage, squash, isEmployerPage } from "./lead-research.mjs";
 import { jobObjects, embeddedJobText, zohoJobs } from "./lead-intake.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
@@ -109,6 +109,12 @@ export async function getBrief(db, env, now = Date.now()) {
     ],
     submissions_today: usage,
     live_jobs: live.map(brief),
+    // 1St-Role re-reads jobs from company pages and hiring systems every hour itself.
+    // Jobs a person approved by hand from an alert are not re-read: after 2 days
+    // the agent opens their company page to see whether they are still open.
+    live_jobs_to_recheck: live.filter((job) => !job.provider && job.applyRoute !== "linkedin" &&
+      validHTTPS(job.companyApplyUrl) && now - (job.staffCheckedAt || 0) > 2 * DAY)
+      .map((job) => ({ ...brief(job), url: job.companyApplyUrl })),
     held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
     held_reasons: reasons,
     companies_waiting: watched.length,
@@ -211,7 +217,12 @@ export async function readPage(db, env, input, now = Date.now()) {
   try {
     page = await readPublicPage(url, env);
   } catch (error) {
-    fail(error instanceof BlockedError ? "The site refuses automated reading (robots.txt), so 1St-Role cannot use it." : "Could not open the page: " + error.message);
+    if (error instanceof BlockedError) {
+      const marked = await markAgentRead(db, [url], now, { blocked: true });
+      fail("The site refuses automated reading (robots.txt), so 1St-Role cannot use it." +
+        (marked ? " The company is now marked blocked and leaves your list." : ""));
+    }
+    fail("Could not open the page: " + error.message);
   }
   await markAgentRead(db, [url, page.url], now);
   const html = String(page.html);
@@ -301,6 +312,10 @@ export async function addCompanies(db, input) {
   const results = [];
   for (const item of list) {
     const name = text(item?.name, 120), website = text(item?.website, 2000), careers = text(item?.careers_url, 2000);
+    if (recruiterCompany.test(name)) {
+      results.push({ name, website, result: "not added: a job-advertising or staffing company, not an employer" });
+      continue;
+    }
     if (!name || !validHTTPS(website) || !companyLink(website)) {
       results.push({ name, website, result: "invalid: needs a name and the company's own https website" });
       continue;
@@ -362,6 +377,16 @@ export async function publishLinkedInJob(db, env, input, now = Date.now()) {
   if (!track) fail("The title is outside our IT tracks.");
   if (!fresherTitle.test(old.title || ""))
     fail("The LinkedIn title does not say it is for freshers (fresher, trainee, graduate, entry level, 0-1 years). Find the job on the company's own site instead, or report_lead.");
+  // The same company and title already live (often reposted for several cities):
+  // this lead is closed as a copy instead of being shown twice.
+  const twinLive = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE status='verified' AND id<>?
+    AND lower(json_extract(payload,'$.company'))=lower(?)`).bind(old.id, old.company || "").all()).results
+    .map(decode).find((other) => leadKey(other) === leadKey(old) && visible(other, now));
+  if (twinLive) {
+    await replace(db, { ...old, status: "rejected", agentTried: { at: now, outcome: "duplicate", note },
+      reason: "Research agent: the same job is already live (" + twinLive.id + ")." }, row.payload);
+    return { outcome: "duplicate_of_live_job", job_id: old.id, live_job_id: twinLive.id };
+  }
   if (!indiaPlace.test(old.location || "")) fail("The lead's location is not in India.");
   if (!validHTTPS(website) || !companyLink(website)) fail("company_website must be the company's own https website.");
   const ticket = await spendSearch(db, env, "agentPages", website + " " + now, { now });
@@ -389,6 +414,16 @@ export async function publishLinkedInJob(db, env, input, now = Date.now()) {
   delete job.eligibleForApproval;
   await replace(db, job, row.payload);
   await addCompany(db, { name: old.company, website: page.url, careersUrl: null, source: "agent" });
+  // Other waiting copies of this lead (same company and title) are closed.
+  if (visible(job, now)) {
+    const twins = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE status='review' AND id<>?
+      AND lower(json_extract(payload,'$.company'))=lower(?)`).bind(old.id, old.company || "").all()).results
+      .filter((other) => { const twin = decode(other); return !twin.official && leadKey(twin) === leadKey(old); });
+    for (const other of twins)
+      await db.prepare("UPDATE jobs SET status='rejected',payload=? WHERE id=? AND payload=?")
+        .bind(JSON.stringify({ ...decode(other), status: "rejected", reason: "Research agent: the same job is already live (" + job.id + ")." }),
+          other.id, other.payload).run();
+  }
   return { outcome: outcomeOf(job), reason: job.reason, job_id: job.id };
 }
 

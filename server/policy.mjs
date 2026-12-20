@@ -269,7 +269,13 @@ const articleTitle =
 // A range above "0–1 years" written into the title, e.g. "0 to 2 years of experience".
 const experienceInTitle = /\b(?:0\s*(?:[-–—]|to)\s*(?:[2-9]|1\d)|[1-9]\d*\s*\+?\s*(?:[-–—]|to)?\s*\d*)\s*(?:years?|yrs?)\b/i;
 // Why a lead from a job alert or web search should not reach the staff queue.
-export function leadExclusion({ title = "", location = "" } = {}) {
+// Job-advertising platforms and staffing firms post vacancies for other, unnamed
+// employers, so their name is not the employer's.
+export const recruiterCompany = /\b(?:joveo|appcast|recruitics|pandologic|talent\.com|jobget|ziprecruiter|careerbuilder|randstad|adecco|teamlease|quess\s+corp|manpowergroup|kelly\s+services|allegis|teksystems|careernet|ciel\s+hr|staffing|recruitment|recruiters|placements?\s+(?:services|consultants?|consultancy|agency)|hr\s+(?:solutions|services|consultants?|consultancy)|manpower\s+(?:services|consultants?|consultancy|solutions))\b/i;
+
+export function leadExclusion({ title = "", location = "", company = "" } = {}) {
+  if (recruiterCompany.test(company || ""))
+    return "Posted by a job-advertising or staffing company, not the employer.";
   if (experiencedTitle.test(title) || levelledTitle.test(title) || /\b(?:intern|internship)\b/i.test(title))
     return "Alert title indicates an experienced role or internship.";
   if (articleTitle.test(title)) return "This is an article or course page, not a vacancy.";

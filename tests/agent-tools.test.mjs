@@ -275,3 +275,55 @@ test("large employers' leads reach the agent only when the title says fresher", 
     lead("3", "Pune Soft", "Java Developer")], {}, now).map(({ job }) => job.id);
   assert.deepEqual(ids.sort(), ["2", "3"]);
 });
+
+test("a company whose site refuses automated reading is marked blocked and leaves the brief", async (t) => {
+  const env = setup(t, { "https://blocked.example/robots.txt": "User-agent: *\nDisallow: /\n" });
+  env.DB.sql.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+    VALUES ('x','Blocked Co','https://blocked.example/','https://blocked.example/careers','agent','ok',1,1,'{}')`).run();
+  assert.equal((await call(env, "get_brief", {})).data.companies_waiting, 1);
+  const read = await call(env, "read_page", { url: "https://blocked.example/careers" });
+  assert.equal(read.error, true);
+  assert.match(read.data, /marked blocked/);
+  assert.equal(env.DB.sql.prepare("SELECT status FROM companies WHERE id='x'").get().status, "blocked");
+  assert.equal((await call(env, "get_brief", {})).data.companies_waiting, 0);
+});
+
+test("job-ad and staffing companies are not leads, and a LinkedIn job already live is not published twice", async (t) => {
+  const site = `<html><body><h1>Scoutit</h1><p>Scoutit builds hiring software in Pune.</p>
+    <a href="https://www.linkedin.com/company/scoutit/">LinkedIn</a></body></html>`;
+  const env = setup(t, { "https://scoutit.example/": site });
+  putLead(env, lead("l21", { company: "Joveo AI", title: "Fresher Java Developer" }));
+  putLead(env, lead("l22", { company: "Prime Staffing Solutions", title: "Java Developer Fresher" }));
+  putLead(env, lead("l23", { location: "Pune District" }));
+  putLead(env, lead("l24", { location: "India" }));
+  putLead(env, lead("l25", { location: "India", checkedAt: Date.now() - 7200_000 }));
+  const brief = (await call(env, "get_brief", {})).data;
+  // The two staffing leads are left out; the three city copies are listed once.
+  assert.equal(brief.leads_to_find_on_company_sites.length, 1);
+  assert.equal(brief.leads_to_find_on_company_sites[0].company, "Scoutit");
+  assert.match((await call(env, "publish_linkedin_job", { job_id: "l21", company_website: "https://scoutit.example/", note: "Company site." })).data, /title rules it out/);
+  const publish = (job_id) => call(env, "publish_linkedin_job", { job_id, company_website: "https://scoutit.example/", note: "Real company site with its LinkedIn." });
+  assert.equal((await publish("l23")).data.outcome, "published");
+  // Its copies for other cities are closed at once.
+  for (const id of ["l24", "l25"])
+    assert.equal(env.DB.sql.prepare("SELECT status FROM jobs WHERE id=?").get(id).status, "rejected");
+  // A copy that arrives later is answered as a duplicate.
+  putLead(env, lead("l26", { location: "Bengaluru" }));
+  const again = (await publish("l26")).data;
+  assert.equal(again.outcome, "duplicate_of_live_job");
+  assert.equal(again.live_job_id, "l23");
+  assert.equal(env.DB.sql.prepare("SELECT status FROM jobs WHERE id='l26'").get().status, "rejected");
+});
+
+test("only hand-approved live jobs older than 2 days are given to the agent to re-check", async (t) => {
+  const env = setup(t, {});
+  const now = Date.now();
+  const handJob = (id, over) => ({ ...lead(id), status: "verified", applyRoute: "company", reviewTier: "staff-checked",
+    leadChecks: { linkOpen: true, companyReal: true, fresher: true, india: true }, indiaEligible: true, track: "Software Engineer",
+    companyApplyUrl: "https://scoutit.example/jobs/1", reviewedBy: "google:1", ...over });
+  putLead(env, handJob("h1", { staffCheckedAt: now - 3 * 86400000 }));
+  putLead(env, handJob("h2", { staffCheckedAt: now - 3600_000 }));
+  const brief = (await call(env, "get_brief", {})).data;
+  assert.deepEqual(brief.live_jobs.map((j) => j.job_id).sort(), ["h1", "h2"]);
+  assert.deepEqual(brief.live_jobs_to_recheck.map((j) => [j.job_id, j.url]), [["h1", "https://scoutit.example/jobs/1"]]);
+});

@@ -5,7 +5,7 @@
 // The list grows from the Google Sheet contacts, from a few daily web searches
 // for IT companies in Indian cities, from company websites the research searches
 // come across, and from company names in job alerts.
-import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks } from "./policy.mjs";
+import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks, recruiterCompany } from "./policy.mjs";
 import { jobObjects } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
@@ -105,7 +105,9 @@ function siteOf(hostname) {
 
 // The research agent read a page: mark the watched company it belongs to (its careers
 // page, or any page on its own website), so the agent's brief stops listing it for a day.
-export async function markAgentRead(db, urls, now = Date.now()) {
+// A page refusing automated reading (robots.txt) marks its company blocked instead,
+// so it leaves the agent's list for good.
+export async function markAgentRead(db, urls, now = Date.now(), { blocked = false } = {}) {
   const pages = urls.filter(validHTTPS).map((url) => new URL(url));
   if (!pages.length) return 0;
   const rows = (await db.prepare("SELECT id, website, careers_url FROM companies WHERE status='ok'").all()).results;
@@ -115,7 +117,9 @@ export async function markAgentRead(db, urls, now = Date.now()) {
     const own = validHTTPS(row.website) && !hiringSystemHost.test(new URL(row.website).hostname) ? siteOf(new URL(row.website).hostname) : null;
     const careers = validHTTPS(row.careers_url) ? base(row.careers_url) : null;
     if (!pages.some((page) => (own && siteOf(page.hostname) === own) || (careers && base(page.href).startsWith(careers)))) continue;
-    await db.prepare("UPDATE companies SET payload=json_set(payload,'$.agentReadAt',?) WHERE id=?").bind(now, row.id).run();
+    await db.prepare(blocked
+      ? "UPDATE companies SET status='blocked', payload=json_set(payload,'$.agentReadAt',?) WHERE id=?"
+      : "UPDATE companies SET payload=json_set(payload,'$.agentReadAt',?) WHERE id=?").bind(now, row.id).run();
     marked++;
   }
   return marked;
@@ -556,10 +560,10 @@ export async function absorbLeads(db, job) {
 // Job boards, staffing firms and course sellers that reached the list before they were
 // blocked: they leave it for good (status not-employer, never checked again).
 export async function dropNonEmployers(db, now = Date.now()) {
-  const rows = (await db.prepare("SELECT id, website, careers_url FROM companies WHERE status<>'not-employer'").all()).results;
+  const rows = (await db.prepare("SELECT id, name, website, careers_url FROM companies WHERE status<>'not-employer'").all()).results;
   const bad = (url) => { try { return notEmployer.test(new URL(url).hostname) || isCourseSite(url); } catch { return false; } };
   let dropped = 0;
-  for (const row of rows.filter((r) => bad(r.website) || (r.careers_url && bad(r.careers_url)))) {
+  for (const row of rows.filter((r) => bad(r.website) || (r.careers_url && bad(r.careers_url)) || recruiterCompany.test(r.name || ""))) {
     await db.prepare("UPDATE companies SET status='not-employer', next_check_at=? WHERE id=?").bind(now + 3650 * DAY, row.id).run();
     dropped++;
   }

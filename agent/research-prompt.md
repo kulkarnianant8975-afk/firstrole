@@ -39,11 +39,13 @@ Steps
 1. Call get_brief. Do not resubmit addresses under already_submitted whose outcome
    is published or held; rejected ones may be resubmitted (rules improve).
 
-2. Live jobs: read_page each live job's url. If it is gone, closed, asks for 1+
-   years or a fee, or was clearly posted over 30 days ago, call remove_job with
-   what you saw. If read_page shows the vacancy is still there, leave it.
-   LinkedIn jobs checked by the agent (reason starts "Checked by 1St-Role's research
-   agent") expire on their own after 7 days; leave them.
+2. live_jobs_to_recheck (usually a few): 1St-Role already re-reads every job from a
+   company page or hiring system each hour, so only these need you. read_page each
+   url. If it is gone, closed, asks for 1+ years or a fee, or was clearly posted
+   over 30 days ago, call remove_job with what you saw. If the vacancy is still
+   there, or the page cannot be read, leave it. Do not re-read the other live_jobs;
+   they are listed so you do not submit them again. LinkedIn jobs checked by the
+   agent expire on their own after 7 days.
 
 3. held_only_for_full_time: read_page each. These already passed the fresher
    check. Call confirm_full_time unless the page shows it is an internship,
@@ -66,6 +68,10 @@ Steps
       no careers page still has a website: search "<company>" to find it. If it
       says the site has no LinkedIn link, try the other page (home vs careers) once.
       Only if it refuses twice, or the company has no website at all, use report_lead.
+   If publish_linkedin_job answers duplicate_of_live_job, the job is already shown;
+   move on. A job-advertising or staffing company (Joveo, Appcast, TeamLease, any
+   "... Staffing" or "... Recruitment") is not the employer: report_lead it as
+   not_a_real_vacancy.
    d. Otherwise call report_lead: not_on_company_site (parks it for 7 days),
       not_fresher, closed, not_a_real_vacancy (training sellers, consultancies
       hiring for unnamed clients, fees, articles) or outside_tracks_or_india.
