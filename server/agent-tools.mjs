@@ -12,6 +12,7 @@ import { recordSource } from "./collection.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
 import { addCompany, absorbLeads, markAgentRead } from "./company-finder.mjs";
 import { tenantOf } from "./hiring-systems.mjs";
+import { inspectATSRequisition } from "./providers.mjs";
 
 export const AGENT = "claude-agent";
 const DAY = 24 * 60 * 60 * 1000;
@@ -307,11 +308,14 @@ export async function confirmFullTime(db, env, input, now = Date.now()) {
   const row = await db.prepare("SELECT id,status,payload FROM jobs WHERE id=?").bind(text(input.job_id, 300)).first();
   if (!row) fail("No job with that job_id.");
   const old = decode(row);
-  if (old.provider !== "official-page") fail("Only jobs read from a company's own page can be confirmed here.");
+  // A job on the employer's own page, or on its board at a hiring system (Lever, Greenhouse...).
+  const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters"].includes(old.provider) && old.board && old.requisitionId;
+  if (old.provider !== "official-page" && !onBoard) fail("Only jobs read from a company's own page or its hiring-system board can be confirmed here.");
   if (!heldOnlyForFullTime(old, now)) fail("This job is not held only because its page does not say full-time.");
   let job;
   try {
-    job = await recheckOfficialPage(old, env);
+    job = onBoard ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
+      : await recheckOfficialPage(old, env);
   } catch (error) {
     fail("1St-Role could not re-read the job: " + error.message);
   }

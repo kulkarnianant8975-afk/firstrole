@@ -6,7 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { checkCompanies, addCompany, mergeDuplicateCompanies, notAnEmployerSite, findCompanies } from "../server/company-finder.mjs";
 import { hideDuplicateJobs, dropBoardJobs } from "../server/job-quality.mjs";
-import { readLeadFeeds, postLinks, employerLinks } from "../server/lead-feeds.mjs";
+import { readLeadFeeds, postLinks, employerLinks, followEmployerLink } from "../server/lead-feeds.mjs";
+import { getBrief, confirmFullTime } from "../server/agent-tools.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { resetSystems } from "../server/hiring-systems.mjs";
 import { searchWorking, searchDown } from "../server/search-status.mjs";
@@ -329,4 +330,33 @@ test("a job read late in a long run is judged at the time it was read, not at th
   const counts = await checkCompanies(d, env, { now: Date.now() - 20 * 60_000 });
   assert.equal(counts.published, 1);
   assert.equal(visible(jobs(d)[0]), true);
+});
+
+test("a board job held only for 'full-time' reaches the agent, is confirmed, and a later list scan does not undo it", async (t) => {
+  resetSystems();
+  const d = db();
+  const id = "11111111-1111-1111-1111-111111111111";
+  const posting = { id, text: "Associate Data Engineer", hostedUrl: `https://jobs.lever.co/boardco/${id}`, createdAt: Date.now() - 3 * 86400000,
+    categories: { location: "Bengaluru, India" }, descriptionPlain: "Freshers are welcome. Python, SQL and data pipelines at our Bengaluru office.",
+    lists: [], additionalPlain: "" };
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input);
+    if (url.startsWith(`https://api.lever.co/v0/postings/boardco/${id}`)) return Response.json(posting);
+    if (url.startsWith("https://api.lever.co/v0/postings/boardco")) return Response.json([posting]);
+    if (url === "https://jobs.lever.co/boardco") return new Response(`<a href="https://jobs.lever.co/boardco/${id}">Associate Data Engineer</a>` + "<p>Open roles.</p>".repeat(60));
+    return new Response("not found", { status: 404 });
+  });
+  // A blog post linked to the job on the employer's Lever board.
+  assert.equal(await followEmployerLink(d, env, `https://jobs.lever.co/boardco/${id}`, { feed: "blog", postUrl: "https://blog.example/boardco-hiring" }), "held");
+  const held = jobs(d)[0];
+  assert.deepEqual([held.status, held.reason, held.independentCheck, held.provider], ["review", "Full-time employment is not explicit in the source.", true, "lever"]);
+  const brief = await getBrief(d, env);
+  assert.deepEqual(brief.held_only_for_full_time.map((job) => job.title), ["Associate Data Engineer"]);
+  const confirmed = await confirmFullTime(d, env, { job_id: held.id, reason: "A salaried engineering role at the company's Bengaluru office; nothing says contract or internship." });
+  assert.equal(confirmed.outcome, "published");
+  // The employer's board joined the watched companies; reading it again leaves the live job as it is.
+  const counts = await checkCompanies(d, env);
+  assert.equal(counts.checked, 1);
+  const after = jobs(d)[0];
+  assert.deepEqual([after.status, visible(after), after.origin], ["verified", true, "feed:blog"]);
 });

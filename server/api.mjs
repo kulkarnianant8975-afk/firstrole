@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE, carryOver } from "./policy.mjs";
+import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE, carryOver, FULL_TIME_UNSTATED } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -142,7 +142,9 @@ async function trustStats(db, now = Date.now()) {
         AND (json_extract(payload,'$.reason') LIKE '%year%' OR json_extract(payload,'$.reason') LIKE '%experienced%'
           OR json_extract(payload,'$.reason') LIKE '%senior%') THEN 1 ELSE 0 END) AS blocked
     FROM jobs`).bind(since, since).first();
-  const companies = await db.prepare("SELECT COUNT(*) AS n FROM companies").first();
+  // The same count as the staff list of watched companies: merged duplicates and
+  // sites that turned out not to be employers are not watched.
+  const companies = await db.prepare("SELECT COUNT(*) AS n FROM companies WHERE status NOT IN ('duplicate','not-employer')").first();
   return { checkedThisWeek: row?.checked || 0, blockedThisWeek: row?.blocked || 0, companiesWatched: companies?.n || 0 };
 }
 
@@ -413,9 +415,12 @@ export async function advanceDaily(env) {
       const approved = await all(db, `SELECT * FROM jobs WHERE status IN ('verified','review')
         AND json_extract(payload,'$.official')=1 ORDER BY status DESC, checked_at ASC LIMIT 3000`);
       const rechecks = approved.map(decode)
+        // Also a job that would be held only because its page never says full-time:
+        // once it has its second check, the research agent can confirm it.
         .filter((job) => job.official && job.provider && job.requisitionId &&
           (job.status === "verified" || job.eligibleForApproval ||
-            assess({ ...job, independentCheck: true }).eligibleForApproval))
+            assess({ ...job, independentCheck: true }).eligibleForApproval ||
+            (!job.independentCheck && assess({ ...job, independentCheck: true }).reason === FULL_TIME_UNSTATED)))
         .slice(0, 400).map((job) => ({ type: "recheck", jobId: job.id,
           label: `Recheck · ${job.company} · ${job.title}` }));
       row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())], env);

@@ -837,9 +837,14 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
         mark(listed.officialUrl, listed, ...outcome(listed));
         continue;
       }
+      // A vacancy that already had its second check keeps it while it reads the same:
+      // a list scan must not send it back to "second check required".
+      const sameText = before?.independentCheck && !listed.independentCheck && before.hash &&
+        ["title", "description", "location", "employment"].every((field) => before[field] === listed[field]);
+      if (sameText) Object.assign(listed, { independentCheck: true, hash: before.hash });
       // Judged now, not against the time this run started (which can be many minutes ago).
-      let job = judged(carryOver(before, { ...listed, foundBy: before?.foundBy || "company-finder",
-        origin: before?.origin || `system:${listed.provider}` }, now));
+      let job = judged(keepFullTime(before, carryOver(before, { ...listed, foundBy: before?.foundBy || "company-finder",
+        origin: before?.origin || `system:${listed.provider}` }, now)));
       if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval)
         job = judged({ ...job, staffReviewed: true, reviewedBy: before?.reviewedBy || "auto-official-policy" });
       // Stored: jobs that are or may soon be shown, and held jobs a person could
