@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { companyTokens, isEmployerPage, titlesMatch, researchLeads, judgePosting } from "../server/lead-research.mjs";
 import { collectLeads } from "../server/collection.mjs";
-import { visible } from "../server/policy.mjs";
+import { visible, EMPLOYER_UNCONFIRMED } from "../server/policy.mjs";
+import { addCompany, withEmployerCheck, companiesToConfirm } from "../server/company-finder.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
@@ -87,15 +88,44 @@ test("a copy showing years of experience rejects the lead with evidence, and a r
   assert.equal(row(d, "l1").status, "rejected");
 });
 
-test("a fresher posting on the employer's own site is published as official without staff", async (t) => {
+// The check the hourly run passes in: the company joins the watched list, and
+// its job is shown only when that company is a confirmed employer.
+const employerCheck = (d) => async (job) => {
+  await addCompany(d, { name: job.company, website: job.officialUrl, source: "research" });
+  return withEmployerCheck(d, job, job.officialUrl);
+};
+
+test("a fresher posting a search finds on an employer's site waits for the one-time employer check", async (t) => {
+  const official = "https://careers.example.com/jobs/associate-software-engineer";
+  const pages = { [official]: posting({ title: "Associate Software Engineer", hiringOrganization: { name: "Example Startup" },
+    description: "Full-time role in Pune, India. Freshers are welcome. Java and SQL." }) };
+  // With no check at all the job is held: a page a search turned up is not trusted on its own.
+  let d = db();
+  lead(d, { id: "l2", title: "Associate Software Engineer", company: "Example Startup" });
+  web(t, [official], pages);
+  let counts = await researchLeads(d, env, { pause: 0 });
+  assert.deepEqual([counts.official, counts.published], [1, 0]);
+  assert.equal(JSON.parse(d.sql.prepare("SELECT payload FROM jobs").get().payload).reason, EMPLOYER_UNCONFIRMED);
+  // In the hourly run the company is added and listed for the agent to confirm.
+  d = db();
+  lead(d, { id: "l2", title: "Associate Software Engineer", company: "Example Startup" });
+  counts = await researchLeads(d, env, { pause: 0, employerCheck: employerCheck(d) });
+  assert.deepEqual([counts.official, counts.published], [1, 0]);
+  const waiting = await companiesToConfirm(d);
+  assert.deepEqual(waiting.map((c) => [c.company, c.website, c.found_from, c.jobs.map((job) => job.title)]),
+    [["Example Startup", "https://careers.example.com/", "research", ["Associate Software Engineer"]]]);
+});
+
+test("a fresher posting on a known employer's own site is published as official without staff", async (t) => {
   const d = db();
   lead(d, { id: "l2", title: "Associate Software Engineer", company: "Example Startup" });
   const official = "https://careers.example.com/jobs/associate-software-engineer";
+  await addCompany(d, { name: "Example Startup", website: "https://careers.example.com/", source: "agent" });
   web(t, [official], {
     [official]: posting({ title: "Associate Software Engineer", hiringOrganization: { name: "Example Startup" },
       description: "Full-time role in Pune, India. Freshers are welcome. Java and SQL." }),
   });
-  const counts = await researchLeads(d, env, { pause: 0 });
+  const counts = await researchLeads(d, env, { pause: 0, employerCheck: employerCheck(d) });
   assert.deepEqual([counts.official, counts.published], [1, 1]);
   assert.equal(row(d, "l2"), undefined);
   const published = d.sql.prepare("SELECT payload FROM jobs WHERE status='verified'").all().map((r) => JSON.parse(r.payload));
@@ -118,7 +148,8 @@ test("an official posting without auto-approve waits for staff; a copy-only or m
     "https://copysite.in/other-firm-junior-data-analyst": posting({ title: "Junior Data Analyst",
       hiringOrganization: { name: "Other Firm" }, description: "Full-time. Freshers are welcome. SQL." }),
   });
-  await researchLeads(d, { BRAVE_SEARCH_API_KEY: "test" }, { pause: 0 });
+  await addCompany(d, { name: "Example Startup", website: "https://careers.example.com/", source: "agent" });
+  await researchLeads(d, { BRAVE_SEARCH_API_KEY: "test" }, { pause: 0, employerCheck: employerCheck(d) });
   const official = d.sql.prepare("SELECT payload FROM jobs WHERE json_extract(payload,'$.provider')='official-page'").get();
   assert.equal(JSON.parse(official.payload).eligibleForApproval, true);
   assert.equal(JSON.parse(official.payload).status, "review");

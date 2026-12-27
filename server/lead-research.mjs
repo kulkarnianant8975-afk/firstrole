@@ -8,7 +8,7 @@
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
 import { plain, postingDates, assess, keepFullTime, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
-  linkedInJobUrl, relativePosted, indiaDateDaysAgo } from "./policy.mjs";
+  linkedInJobUrl, relativePosted, indiaDateDaysAgo, judged } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -342,7 +342,10 @@ export async function researchQueue(db, now = Date.now(), env = {}) {
 }
 
 // onEmployerSite(company, url) hears of each company website the searches show.
-export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now(), onEmployerSite } = {}) {
+// employerCheck(job) marks a job found on an employer's page with its company and
+// with whether that company is a confirmed employer. Without one the job is held:
+// a page a search turned up is not trusted on its own.
+export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300, now = Date.now(), onEmployerSite, employerCheck } = {}) {
   if (!env.BRAVE_SEARCH_API_KEY) return { skipped: true };
   const queue = (await researchQueue(db, now, env)).slice(0, maxGroups);
   const counts = { researched: 0, rejected: 0, published: 0, official: 0, needsStaff: 0, notFound: 0,
@@ -411,6 +414,7 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     };
     if (found.outcome === "official") {
       let job = { ...found.job, research };
+      job = judged(employerCheck ? await employerCheck(job) : { ...job, employerUnconfirmed: true });
       if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval) {
         job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
         job = { ...job, ...assess(job) };

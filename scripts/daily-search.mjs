@@ -9,7 +9,7 @@ import { validHTTPS } from "../server/policy.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { backupDaily } from "./backup.mjs";
 import { sendHealthReport } from "./health-report.mjs";
-import { findCompanies, findAlertCompanies, rememberCompanies, checkCompanies } from "../server/company-finder.mjs";
+import { findCompanies, findAlertCompanies, rememberCompanies, checkCompanies, addCompany, withEmployerCheck } from "../server/company-finder.mjs";
 import { closeBrowser } from "../server/page-reader.mjs";
 import { sendDailyAlerts } from "../server/job-alerts.mjs";
 import { sendRegistrationNotices } from "../server/registrations.mjs";
@@ -101,8 +101,15 @@ do {
     // Look up leads that carry only a title and company; the daily search budget limits it.
     // Company websites the searches show are kept for the company finder.
     const sites = [];
-    const research = await researchLeads(env.DB, env, { onEmployerSite: (company, url) => sites.push({ company, url }) })
-      .catch((error) => ({ error: error.message }));
+    const research = await researchLeads(env.DB, env, {
+      onEmployerSite: (company, url) => sites.push({ company, url }),
+      // The company behind a page a search found joins the watched list, and its
+      // job is shown only once that company is a confirmed employer.
+      employerCheck: async (job) => {
+        await addCompany(env.DB, { name: job.company, website: job.officialUrl, source: "research" });
+        return withEmployerCheck(env.DB, job, job.officialUrl);
+      },
+    }).catch((error) => ({ error: error.message }));
     if (!research.skipped && !research.error) research.companiesAdded = await rememberCompanies(env.DB, sites).catch(() => 0);
     if (!research.skipped) console.log(JSON.stringify({ research }));
     await record("research", research);
