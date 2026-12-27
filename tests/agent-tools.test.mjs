@@ -266,14 +266,16 @@ test("a watched company leaves the brief once the agent reads its careers page, 
   assert.equal(JSON.parse(env.DB.sql.prepare("SELECT payload FROM companies WHERE id='a'").get().payload).jobs, 2);
 });
 
-test("large employers' leads reach the agent only when the title says fresher", async () => {
+test("only leads titled for people starting out reach the agent; large employers' leads need a fresher title", async () => {
   const { agentLeads } = await import("../server/agent-tools.mjs");
   const now = Date.now();
   const lead = (id, company, title) => ({ id, company, title, track: "Java Developer", status: "review", official: false,
     discoveryUrl: `https://www.linkedin.com/jobs/view/${id}/`, location: "Pune", checkedAt: now - 1000 });
   const ids = agentLeads([lead("1", "HCLTech", "Java Developer"), lead("2", "HCLTech", "Java Developer Fresher"),
-    lead("3", "Pune Soft", "Java Developer")], {}, now).map(({ job }) => job.id);
-  assert.deepEqual(ids.sort(), ["2", "3"]);
+    // An ordinary title: its company goes to the company finder, not to the agent.
+    lead("3", "Pune Soft", "Java Developer"), lead("4", "Pune Soft", "Junior Java Developer"),
+    lead("5", "HCLTech", "Associate Java Developer")], {}, now).map(({ job }) => job.id);
+  assert.deepEqual(ids.sort(), ["2", "4"]);
 });
 
 test("a company whose site refuses automated reading is marked blocked and leaves the brief", async (t) => {
@@ -326,4 +328,21 @@ test("only hand-approved live jobs older than 2 days are given to the agent to r
   const brief = (await call(env, "get_brief", {})).data;
   assert.deepEqual(brief.live_jobs.map((j) => j.job_id).sort(), ["h1", "h2"]);
   assert.deepEqual(brief.live_jobs_to_recheck.map((j) => [j.job_id, j.url]), [["h1", "https://scoutit.example/jobs/1"]]);
+});
+
+test("a company on Keka needs no agent: it stays off the agent's list, and a Keka page is answered, not submitted", async (t) => {
+  const env = setup(t, {});
+  const add = (id, name, website, careers, payload) => env.DB.sql.prepare(`INSERT INTO companies (id,name,website,careers_url,source,status,checked_at,next_check_at,payload)
+    VALUES (?,?,?,?,'agent','ok',1,1,?)`).run(id, name, website, careers, payload);
+  add("k", "Softmason", "https://softmason.keka.com/", "https://softmason.keka.com/careers", JSON.stringify({ structured: "keka" }));
+  add("p", "Pune Soft", "https://punesoft.example/", "https://punesoft.example/careers", "{}");
+  const brief = (await call(env, "get_brief", {})).data;
+  assert.equal(brief.companies_waiting, 1);
+  assert.deepEqual(brief.watched_companies_with_openings.map((c) => c.company), ["Pune Soft"]);
+  const answer = await call(env, "submit_job", job({ url: "https://newco.keka.com/careers/jobdetails/77", company: "NewCo" }));
+  assert.equal(answer.data.outcome, "read_by_1st_role");
+  assert.match(answer.data.reason, /now on the watched list/);
+  assert.equal(env.DB.sql.prepare("SELECT COUNT(*) AS n FROM jobs").get().n, 0);
+  assert.deepEqual({ ...env.DB.sql.prepare("SELECT website, careers_url FROM companies WHERE name='NewCo'").get() },
+    { website: "https://newco.keka.com/", careers_url: "https://newco.keka.com/careers" });
 });

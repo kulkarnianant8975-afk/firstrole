@@ -31,12 +31,36 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     .bind(now - DAY).first();
   const companies = (await db.prepare("SELECT status, COUNT(*) AS n FROM companies GROUP BY status").all()).results
     .reduce((all, row) => ({ ...all, [row.status]: row.n }), {});
-  // Steps of the free engine that ended in an error in the last 24 hours.
-  const errors = (await db.prepare("SELECT step, payload FROM agent_log WHERE created_at>=? ORDER BY created_at DESC LIMIT 500")
+  // What each hourly cycle of the free engine did in the last 24 hours.
+  const steps = (await db.prepare("SELECT cycle, step, payload, created_at FROM agent_log WHERE created_at>=? ORDER BY created_at DESC LIMIT 3000")
     .bind(now - DAY).all()).results
-    .map((row) => ({ step: row.step, error: JSON.parse(row.payload || "{}").error }))
-    .filter((row) => row.error);
+    .map((row) => ({ cycle: row.cycle, step: row.step, at: row.created_at, result: JSON.parse(row.payload || "{}") || {} }));
+  const errors = steps.map((row) => ({ step: row.step, error: row.result.error })).filter((row) => row.error);
   const engineErrors = [...new Map(errors.map((row) => [row.step + ": " + String(row.error).slice(0, 140), row])).keys()];
+  const total = (step, pick) => steps.filter((row) => row.step === step).reduce((sum, row) => sum + (Number(pick(row.result)) || 0), 0);
+  const latest = (step) => steps.find((row) => row.step === step)?.result || {};
+  const engine = {
+    cycles: new Set(steps.map((row) => row.cycle)).size,
+    lastCycleHoursAgo: steps.length ? Math.round((now - steps[0].at) / HOUR * 10) / 10 : null,
+    companiesChecked: total("companies", (r) => r.checked), onSystems: total("companies", (r) => r.onSystems),
+    namesTried: total("companies", (r) => r.fromAlerts?.tried), namesFound: total("companies", (r) => r.fromAlerts?.found),
+    namesOnSystems: total("companies", (r) => r.fromAlerts?.onSystems),
+    blogPosts: total("leadFeeds", (r) => r.posts), blogPublished: total("leadFeeds", (r) => r.published),
+    blogHeld: total("leadFeeds", (r) => r.held), blogCompanies: total("leadFeeds", (r) => r.companies),
+    duplicatesHidden: total("quality", (r) => r.hidden),
+    // The search service's own words when it refuses us (credit used up, key revoked).
+    searchDown: [latest("research").searchDown, latest("companies").found?.searchDown].find(Boolean) || null,
+  };
+  const directory = await db.prepare(`SELECT COUNT(*) AS total,
+      SUM(CASE WHEN careers_url LIKE 'https://%.keka.com/%' THEN 1 ELSE 0 END) AS keka,
+      SUM(CASE WHEN careers_url LIKE 'https://%.zohorecruit.%' THEN 1 ELSE 0 END) AS zoho,
+      SUM(CASE WHEN next_check_at<=? THEN 1 ELSE 0 END) AS due
+    FROM companies WHERE status NOT IN ('not-employer','duplicate')`).bind(now).first();
+  // Where the jobs that went live in the last 24 hours came from.
+  const originOf = (job) => String(job.origin || "").startsWith("system:") ? "hiring systems"
+    : String(job.origin || "").startsWith("feed:") ? "fresher blogs"
+    : job.foundBy === AGENT || job.reviewedBy === AGENT || job.origin === "agent" ? "research agent"
+    : job.origin === "company-page" || job.foundBy === "company-finder" ? "company pages" : "other";
   const usage = await searchUsage(db, env, now);
   let backup = null;
   if (dbPath) {
@@ -51,8 +75,10 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     day: indiaDay(now), live: live.length, byTrack, wider,
     newLive: freshLive.length, newLiveByAgent: freshLive.filter((job) => job.foundBy === AGENT || job.reviewedBy === AGENT).length,
     newLiveTitles: freshLive.slice(0, 12).map((job) => `${job.title} — ${job.company}`),
+    newLiveBy: freshLive.reduce((all, job) => ({ ...all, [originOf(job)]: (all[originOf(job)] || 0) + 1 }), {}),
     agentActivity, students: { total: students?.total || 0, fresh: students?.fresh || 0 },
-    companies, engineErrors, usage, backup,
+    companies, engineErrors, usage, backup, engine,
+    directory: { total: directory?.total || 0, keka: directory?.keka || 0, zoho: directory?.zoho || 0, due: directory?.due || 0 },
   };
 }
 
@@ -66,6 +92,12 @@ export function healthProblems(today, yesterday) {
   if (!today.newLive) problems.push("No new job went live in the last 24 hours.");
   if (!today.backup) problems.push("No daily backup of the database was found.");
   else if (today.backup.ageHours > 36) problems.push(`The newest database backup is ${today.backup.ageHours} hours old.`);
+  if (today.engine?.searchDown) problems.push(today.engine.searchDown +
+    " Until then 1St-Role keeps working from the companies it watches, the job alerts and the research agent.");
+  if (today.engine && today.engine.cycles < 18)
+    problems.push(`The free engine ran only ${today.engine.cycles} of its 24 hourly cycles in the last 24 hours.`);
+  if (today.directory && today.directory.total >= 50 && today.directory.due > today.directory.total * 0.4)
+    problems.push(`${today.directory.due} of ${today.directory.total} watched companies are waiting for their check: the engine is behind.`);
   for (const error of today.engineErrors.slice(0, 5)) problems.push("Engine error — " + error);
   return problems;
 }
@@ -80,13 +112,22 @@ function render(today, yesterday, problems, site) {
     `Live jobs: ${today.live}${change}, of which ${today.wider} are marked 0–2 years.`,
     tracks.join(" · "),
     "",
-    `New jobs live in the last 24 hours: ${today.newLive} (${today.newLiveByAgent} found by the research agent).`,
+    `New jobs live in the last 24 hours: ${today.newLive}` + (Object.keys(today.newLiveBy || {}).length
+      ? ` (${Object.entries(today.newLiveBy).map(([origin, n]) => `${n} from ${origin}`).join(", ")}).` : "."),
     ...today.newLiveTitles.map((title) => "  – " + title),
     "",
+    ...(today.engine ? [
+      `Free engine, last 24 hours: ${today.engine.cycles} of 24 hourly cycles ran. It checked ${today.engine.companiesChecked} companies ` +
+        `(${today.engine.onSystems} read straight from their hiring system), looked up ${today.engine.namesTried} company names from job alerts ` +
+        `(${today.engine.namesFound} found, ${today.engine.namesOnSystems} of them on a hiring system) and followed ${today.engine.blogPosts} blog posts ` +
+        `to employers' own pages (${today.engine.blogPublished} jobs published, ${today.engine.blogHeld} held, ${today.engine.blogCompanies} companies added).`,
+      `Watched companies: ${today.directory.total} (${today.directory.keka} on Keka, ${today.directory.zoho} on Zoho Recruit); ${today.directory.due} waiting for their next check.`,
+      `Web search service: ${today.engine.searchDown ? "NOT working. " + today.engine.searchDown : "working, or not needed in the last cycle."}`,
+    ] : []),
     `Research agent: ${today.agentActivity} searches and page reads in the last 24 hours.`,
     `Searches used today: lead research ${used("research")}, company finder ${used("companies")}, agent ${used("agent")}, agent pages ${used("agentPages")}.`,
     `Students: ${today.students.total} in all, ${today.students.fresh} new in the last 24 hours.`,
-    `Watched companies: ${Object.entries(today.companies).map(([status, n]) => `${status} ${n}`).join(", ")}.`,
+    `Companies by state: ${Object.entries(today.companies).map(([status, n]) => `${status} ${n}`).join(", ")}.`,
     today.backup ? `Backup: ${today.backup.file}, ${today.backup.sizeMb} MB, ${today.backup.ageHours} h old (${today.backup.copies} daily copies on the server; Hostinger also backs up the whole server weekly).` : "Backup: none found.",
     "",
     site,

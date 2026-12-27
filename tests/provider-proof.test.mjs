@@ -74,7 +74,8 @@ test('Ashby checks the employer board link and exact published requisition', asy
     descriptionPlain: 'Full-time role. Freshers are welcome. No prior experience is required.',
     location: 'Bengaluru, India',
     employmentType: 'FullTime',
-    publishedAt: '2026-11-20T10:00:00Z',
+    // Posted five days ago: inside the 30 days students are shown.
+    publishedAt: new Date(Date.now() - 5 * 86400000).toISOString(),
     jobUrl: 'https://jobs.ashbyhq.com/ashby-co/ashby-job-1',
     isListed: true,
     address: { postalAddress: { addressLocality: 'Bengaluru', addressCountry: 'IN' } },
@@ -100,7 +101,7 @@ test('SmartRecruiters checks the employer board link and exact published requisi
     name: 'Java Developer',
     location: { city: 'Pune', region: 'MH', country: 'in' },
     typeOfEmployment: { label: 'Full-time' },
-    releasedDate: '2026-11-22T09:00:00Z',
+    releasedDate: new Date(Date.now() - 5 * 86400000).toISOString(),
     postingUrl: 'https://jobs.smartrecruiters.com/SRCo/744000012345',
     jobAd: {
       sections: {

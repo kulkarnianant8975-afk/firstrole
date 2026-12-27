@@ -16,6 +16,8 @@ import { sendRegistrationNotices } from "../server/registrations.mjs";
 import { notifyNewJobs, notifyClosedSaved, deliverPush, pruneNotifications } from "../server/notifications.mjs";
 import { POLICY_VERSION } from "../server/legal.mjs";
 import { logAgentStep, pruneAgentLog } from "../server/agent-report.mjs";
+import { readLeadFeeds } from "../server/lead-feeds.mjs";
+import { hideDuplicateJobs, dropBoardJobs } from "../server/job-quality.mjs";
 
 const continuous = process.argv.includes("--worker");
 const stop = new AbortController();
@@ -59,6 +61,14 @@ do {
   const cycle = Date.now();
   const record = (step, result) =>
     logAgentStep(env.DB, { cycle, step, result }).catch((error) => console.error("Agent log error:", error.message));
+  // A step that never returns (a connection that hangs) must not stop the engine
+  // for good: after 100 minutes the worker ends, and the engine starts it again.
+  const watchdog = continuous ? setTimeout(async () => {
+    console.error("An engine cycle hung for over 100 minutes; restarting the worker.");
+    await record("cycle", { error: "A step hung for over 100 minutes, so the worker was restarted." });
+    process.exit(1);
+  }, 100 * 60_000) : null;
+  watchdog?.unref();
   try {
     const imapResult = await pollImapAlerts(env.DB, registry(env), env).catch((error) => ({
       error: error.message,
@@ -97,16 +107,34 @@ do {
     if (!research.skipped) console.log(JSON.stringify({ research }));
     await record("research", research);
 
-    // Read the careers pages of companies that are due today.
+    // Fresher-job blogs: each new post gives an employer's own apply page, which is
+    // read and judged like any other job. Employers found join the watched companies.
+    if (env.FIRSTROLE_LEAD_FEEDS !== "0") {
+      const leadFeeds = await readLeadFeeds(env.DB, env).catch((error) => ({ error: error.message }));
+      console.log(JSON.stringify({ leadFeeds }));
+      await record("leadFeeds", leadFeeds);
+    }
+
+    // Read the careers pages of companies that are due. Companies on a hiring
+    // system cost one plain request each, so hundreds are read in a run.
     const companies = await findCompanies(env.DB, env)
-      .then(async (found) => ({ found, fromAlerts: await findAlertCompanies(env.DB, env)
-        .catch((error) => ({ error: error.message })), ...(await checkCompanies(env.DB, env, {
-        limit: Number(env.FIRSTROLE_COMPANIES_PER_RUN) || 40,
+      .then(async (found) => ({ found, fromAlerts: await findAlertCompanies(env.DB, env, {
+        limit: Number(env.FIRSTROLE_COMPANY_NAMES_PER_RUN) || 30,
+      }).catch((error) => ({ error: error.message })), ...(await checkCompanies(env.DB, env, {
+        limit: Number(env.FIRSTROLE_COMPANIES_PER_RUN) || 60,
+        systemLimit: Number(env.FIRSTROLE_SYSTEM_COMPANIES_PER_RUN) || 400,
       })) }))
       .catch((error) => ({ error: error.message }))
       .finally(closeBrowser);
     console.log(JSON.stringify({ companies }));
     await record("companies", companies);
+
+    // One entry per job on the students' list.
+    const quality = await dropBoardJobs(env.DB)
+      .then(async (offBoards) => ({ offBoards, ...(await hideDuplicateJobs(env.DB)) }))
+      .catch((error) => ({ error: error.message }));
+    if (quality.hidden || quality.restored || quality.offBoards || quality.error) console.log(JSON.stringify({ quality }));
+    await record("quality", quality);
 
     const alerts = await sendDailyAlerts(env.DB, env).catch((error) => ({ error: error.message }));
     if (!alerts.skipped) console.log(JSON.stringify({ alerts }));
@@ -153,6 +181,7 @@ do {
     await record("cycle", { error: error.message });
     if (!continuous) process.exitCode = 1;
   }
+  clearTimeout(watchdog);
   if (continuous && !stop.signal.aborted) {
     const hour = 60 * 60 * 1000;
     const nextHour = Math.floor((Date.now() + 30 * 60_000) / hour + 1) * hour - 30 * 60_000;

@@ -10,7 +10,12 @@ const IST = 330 * 60 * 1000;
 // AI page reads are cheap (one short page each) and are what lets the agent read
 // small companies' careers pages, so they get the largest daily allowance.
 // "agent" counts job pages the Claude research agent hands in through MCP.
-const DEFAULT_LIMITS = { discovery: 80, research: 60, companies: 10, ai: 150, agent: 400, agentPages: 2000 };
+// A month of numbers showed where paid searches pay off: 1,518 discovery searches
+// and 1,320 research searches led to one live job between them, while the few
+// company searches fed the watched list that most jobs come from. So searches for
+// companies get the larger share, and the total is lower than before (90 a day,
+// was 150).
+const DEFAULT_LIMITS = { discovery: 20, research: 30, companies: 40, ai: 150, agent: 400, agentPages: 2000 };
 const LIMIT_SETTINGS = {
   discovery: "FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY",
   research: "FIRSTROLE_RESEARCH_SEARCHES_PER_DAY",

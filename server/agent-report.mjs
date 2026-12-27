@@ -181,9 +181,12 @@ function problems({ health, budgets, queue, scan, latest, env }) {
 // Company websites the agent reads for free: employers with a job sitemap first,
 // then the most recently read careers pages.
 async function companyWebsites(db) {
+  // Rows merged into another row of the same company, and sites that turned out not
+  // to be employers, are not part of the watched list.
   const rows = (await db.prepare(`SELECT name, website, careers_url, status, checked_at, next_check_at, payload FROM companies
+    WHERE status NOT IN ('duplicate','not-employer')
     ORDER BY json_extract(payload,'$.sitemap') IS NULL, checked_at DESC LIMIT 150`).bind().all()).results;
-  const total = await db.prepare("SELECT COUNT(*) AS n FROM companies").first();
+  const total = await db.prepare("SELECT COUNT(*) AS n FROM companies WHERE status NOT IN ('duplicate','not-employer')").first();
   return {
     total: total?.n || 0,
     list: rows.map((row) => {

@@ -1,5 +1,6 @@
 import { plain, roleFor, assess, digest, validHTTPS, postingDates } from "./policy.mjs";
 import { canonicalJobURL } from "./email-alerts.mjs";
+import { searchRefused, markSearchDown, searchDown, searchWorking } from "./search-status.mjs";
 export function registry(env) {
   try {
     const a = JSON.parse(env.COMPANY_SOURCES || "[]");
@@ -702,11 +703,19 @@ export function webSearchParams(track, scope = {}) {
 export async function discoverWeb(track, key, companies = [], scope = {}) {
   const url = new URL("https://api.search.brave.com/res/v1/web/search");
   url.search = webSearchParams(track, scope);
-  const data = JSON.parse(
-    await read(url.href, {
-      headers: { "X-Subscription-Token": key, Accept: "application/json" },
-    }),
-  );
+  if (searchDown()) throw Object.assign(new Error(searchDown().reason), { searchDown: true });
+  let data;
+  try {
+    data = JSON.parse(
+      await read(url.href, {
+        headers: { "X-Subscription-Token": key, Accept: "application/json" },
+      }),
+    );
+  } catch (error) {
+    if (searchRefused(error.sourceStatus)) throw Object.assign(markSearchDown(error.sourceStatus), { searchDown: true });
+    throw error;
+  }
+  searchWorking();
   const jobs = [];
   const seen = new Set();
   for (const r of data.web?.results || []) {

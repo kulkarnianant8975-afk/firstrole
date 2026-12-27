@@ -227,3 +227,17 @@ export const companyNames = sqliteTable(
   },
   (table) => [index("company_names_status").on(table.status, table.lastSeenAt)],
 );
+// Posts on fresher-job blogs that 1St-Role has already looked at. A blog post is
+// never shown: it only gives the employer's own apply page, which is then read and
+// judged like any other job.
+export const feedPosts = sqliteTable(
+  "feed_posts",
+  {
+    url: text("url").primaryKey(),
+    feed: text("feed").notNull(),
+    seenAt: integer("seen_at").notNull(),
+    // What came of it: no-link | blocked | not-a-job | held | published | company-added | error
+    result: text("result").notNull(),
+  },
+  (table) => [index("feed_posts_feed_seen").on(table.feed, table.seenAt)],
+);

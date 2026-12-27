@@ -220,10 +220,43 @@ const zeroToTwo = /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/gi;
 export function experienceBand(text = "") {
   return /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/i.test(plain(text)) ? "0-2" : null;
 }
+// The experience field a hiring system keeps apart from the description, as years:
+// "0-02 Years" → {min:0,max:2}, "Fresher" → {min:0,max:0}, "3+ yrs" → {min:3,max:null},
+// "6 months - 1 year" → {min:0.5,max:1}. null when it cannot be read.
+export function experienceRange(value) {
+  const text = String(value ?? "").toLowerCase().replace(/[–—]/g, "-").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const inYears = (number, unit, fallback) => /^month/.test(unit || fallback || "") ? Number(number) / 12 : Number(number);
+  const unit = String.raw`(months?|years?|yrs?)?`;
+  const range = text.match(new RegExp(String.raw`(\d+(?:\.\d+)?)\s*${unit}\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*${unit}`));
+  if (range) {
+    const min = inYears(range[1], range[2], range[4]), max = inYears(range[3], range[4]);
+    return min <= max && max <= 50 ? { min, max } : null;
+  }
+  const open = text.match(new RegExp(String.raw`(\d+(?:\.\d+)?)\s*${unit}\s*(?:\+|plus|and above|or more|onwards)`)) ||
+    text.match(new RegExp(String.raw`(?:minimum|min\.?|at least|above|more than)\s*(\d+(?:\.\d+)?)\s*${unit}`));
+  if (open) return { min: inYears(open[1], open[2]), max: null };
+  const one = text.match(new RegExp(String.raw`^(?:experience\s*:?\s*)?(\d+(?:\.\d+)?)\s*${unit}$`));
+  if (one) return { min: inYears(one[1], one[2]), max: inYears(one[1], one[2]) };
+  if (/\bfreshers?\b|\bno experience\b/.test(text) && !/\d/.test(text) && !/\bexp/.test(text.replace(/no experience/g, "")))
+    return { min: 0, max: 0 };
+  return null;
+}
+const years = (n) => `${Math.round(n * 10) / 10} ${n === 1 ? "year" : "years"}`;
+
 // Fail closed on ranges, contradictory clauses, written numbers and months.
 // Human review cannot override these rules.
+// "Freshers with at least 6 months of relevant training are eligible": a training
+// course is not work experience, and is what a fresher from an institute has.
+// A few words may come between ("6 months of relevant Software Testing training"),
+// but never a word that makes it work ("6 months of experience in training").
+const trainingMonths = /\b\d{1,2}\s*months?\s+(?:of\s+)?(?:(?!experience|work|working|professional|industry|job)[\w-]+\s+){0,4}?(?:training|coaching|course(?:work)?)\b/gi;
+// "Up to 1 year of experience" is the same as 0–1 years; "up to 2 years", 0–2.
+const upToOne = /\bup\s*to\s*(?:1|one)\s*(?:years?|yrs?)\b/gi;
+const upToTwo = /\bup\s*to\s*(?:2|two)\s*(?:years?|yrs?)\b/gi;
 export function experienceConflict(text) {
-  const t = text.replace(zeroToOne, " zerotoone ").replace(zeroToTwo, " zerototwo ");
+  const t = text.replace(zeroToOne, " zerotoone ").replace(zeroToTwo, " zerototwo ")
+    .replace(upToOne, " zerotoone ").replace(upToTwo, " zerototwo ").replace(trainingMonths, " training ");
   const numeric =
     /\b(?:[1-9]\d?(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|several|many|multiple)\s*(?:\+|-?\s*plus|[-–—]\s*\d+|or more)?\s*(?:years?|yrs?|months?)\b.{0,65}\b(?:experience|work|professional|industry|building|developing|working)\b|\bexperience\b.{0,35}\b(?:[1-9]\d?|one|two|three|four|five)\s*\+?\s*(?:years?|yrs?|months?)\b|\b0\s*\+\s*(?:years?|yrs?)|\b0\s*[-–—to]+\s*[1-9]\d?\s*(?:years?|yrs?|months?)|\b(?:past|last)\s+decade\b|\b(?:not\s+(?:[\w-]+\s+){0,3}(?:freshers?|(?:fresh|recent|new)\s+graduates?)|no\s+freshers|freshers?\s+(?:candidates?\s+)?(?:are\s+|need\s+|should\s+|will\s+)?(?:not|need not|cannot|can't)|campus\s+(?:hire|hiring|drive|placement)s?\s+(?:is|are)\s+not|lateral\s+(?:hires?|hiring|candidates)\s+only|experienced\s+(?:candidates|professionals|hires)\s+only)\b/gi;
   if (numeric.test(t))
@@ -416,6 +449,12 @@ export function assess(job, now = Date.now()) {
     };
   const demand = paymentDemand(t);
   if (demand) return { status: "rejected", reason: demand };
+  // The hiring system's own experience field, when it has one, is the employer's plain statement.
+  const range = job.experienceRange && Number.isFinite(job.experienceRange.min) ? job.experienceRange : null;
+  if (range && range.min >= 1)
+    return { status: "rejected", reason: `The employer asks for at least ${years(range.min)} of experience.` };
+  if (job.duplicateOf)
+    return { status: "review", reason: "The same job is already shown to students from another address." };
   if (job.dateConflict)
     return { status: "review", reason: "Official posting dates conflict or are invalid." };
   const today = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
@@ -472,13 +511,19 @@ export function assess(job, now = Date.now()) {
     return { status: "review", reason: job.applicationConcern };
   if (!fullTime.test(job.employment + " " + t) && !fullTimeByStaff(job))
     return { status: "review", reason: FULL_TIME_UNSTATED };
+  if (range && range.min > 0)
+    return { status: "review", reason: `The employer asks for at least ${Math.round(range.min * 12)} months of experience.` };
+  if (range && (range.max === null || range.max > 2))
+    return { status: "review", reason: `The employer's experience range is 0–${range.max ?? "any"} years; ranges wider than 0–2 years are held.` };
   const conflict = experienceConflict(t);
   if (conflict) return { status: "review", reason: conflict };
   // "Python Developer – Fresher" in the title is an explicit statement too.
   const freshTitle = /\bfreshers?\b/i.test(title) && !/\bexperienced\b|\/\s*exp/i.test(title) ? title : null;
-  const band = experienceBand(t);
+  const band = experienceBand(t) || (range && range.max > 1 ? "0-2" : null);
   const match = t.match(zero)?.[0] || freshTitle ||
     (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null) ||
+    // A structured range of 0–1 or 0–2 years (or "Fresher") is explicit too.
+    (range ? `Experience: ${String(job.experienceRequirements || `0–${range.max} years`).trim()}` : null) ||
     (band ? t.match(/\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b[^.;]{0,60}/i)[0].trim() : null);
   if (!match)
     return {
@@ -503,6 +548,49 @@ export function assess(job, now = Date.now()) {
     experienceBand: band,
   };
 }
+// What 1St-Role itself knows about a job survives every re-read of its page: who
+// found it, when it was first found, and whether it repeats a job already shown.
+// Without this the "30 days from when we first found it" rule would restart at
+// every re-read.
+export function carryOver(before, fresh, now = Date.now()) {
+  if (!before) return { ...fresh, firstFoundAt: fresh.firstFoundAt || now };
+  return {
+    ...fresh,
+    firstFoundAt: before.firstFoundAt || fresh.firstFoundAt || now,
+    ...(before.foundBy && !fresh.foundBy ? { foundBy: before.foundBy } : {}),
+    ...(before.origin && !fresh.origin ? { origin: before.origin } : {}),
+    ...(before.duplicateOf ? { duplicateOf: before.duplicateOf } : {}),
+  };
+}
+
+// The same vacancy reached by two addresses (www and non-www, a list page and its
+// own page) is one job: same company, same title, same place.
+const jobWords = (text) => String(text || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+export function sameJobKey(job) {
+  const company = jobWords(job.company).split(" ")
+    .filter((word) => !["pvt", "private", "ltd", "limited", "llp", "inc", "the", "india", "technologies", "technology", "solutions", "software", "systems", "services"].includes(word)).join(" ");
+  // "Coimbatore (On-site)", "Pune City, Maharashtra, India" and "Pune District" name a city.
+  const place = jobWords(String(job.location || "").split(/[,/|(]/)[0])
+    .replace(/\b(?:on site|onsite|remote|hybrid|wfo|wfh|city|district|division|area|greater|india|location to confirm|location not specified)\b/g, " ")
+    .replace(/\bbangalore\b/, "bengaluru").replace(/\s+/g, " ").trim();
+  return [company || jobWords(job.company), jobWords(job.title), place].join("|");
+}
+// True when two jobs are one vacancy: same company and title, and the same place,
+// or one of them names no place, or they are the same page with and without "www".
+export function sameJob(a, b) {
+  const [companyA, titleA, placeA] = sameJobKey(a).split("|"), [companyB, titleB, placeB] = sameJobKey(b).split("|");
+  if (companyA !== companyB || titleA !== titleB) return false;
+  const address = (job) => String(job.officialUrl || job.discoveryUrl || "").toLowerCase().replace(/^https:\/\/www\./, "https://").replace(/[#?].*$/, "").replace(/\/+$/, "");
+  return placeA === placeB || !placeA || !placeB || (Boolean(address(a)) && address(a) === address(b));
+}
+
+// The job with the rules applied afresh: nothing an earlier judgement left behind
+// (an old "eligible" flag, an old quote) survives.
+export function judged(job, now = Date.now()) {
+  const { eligibleForApproval, quote, experienceBand: band, ...rest } = job;
+  return { ...rest, ...assess(rest, now) };
+}
+
 export function visible(job, now = Date.now()) {
   return job.status === "verified" && assess(job, now).status === "verified";
 }

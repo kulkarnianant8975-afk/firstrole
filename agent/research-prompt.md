@@ -75,11 +75,16 @@ Steps
    d. Otherwise call report_lead: not_on_company_site (parks it for 7 days),
       not_fresher, closed, not_a_real_vacancy (training sellers, consultancies
       hiring for unnamed clients, fees, articles) or outside_tracks_or_india.
-   Large employers' leads only reach you when their title says fresher/trainee.
+   Only leads with a title for people starting out reach you (fresher, trainee,
+   graduate, junior, associate); large employers' leads only with fresher/trainee.
    Spend at most 3 tool calls on a lead marked large_employer (their portals often
    block reading): if you cannot reach the vacancy quickly, report_lead it.
    Every lead must end in submit_job, publish_linkedin_job or report_lead. When you
    finish the list, call get_brief again: if new leads appear, keep going.
+
+   Companies on Keka (addresses like name.keka.com) are not in this list and need
+   no visit: 1St-Role reads their whole vacancy list itself. If submit_job answers
+   read_by_1st_role, the company is covered; move on.
 
 5. watched_companies_with_openings: these employers' careers pages already list
    vacancies in our tracks, and you have not opened them in the last 20 hours
@@ -89,7 +94,13 @@ Steps
    a few: finish each company before the next. Reading a company's careers page
    takes it off the list, so call get_brief again when you finish the list.
 
-6. New employers from the web. Work through city x track combinations you have not
+6. New employers from the web. Every new employer you add is read by 1St-Role from
+   then on, so finding COMPANIES matters more than finding single jobs. The most
+   valuable finds are companies whose careers are on a hiring system: Keka
+   (name.keka.com/careers), Zoho Recruit (name.zohorecruit.in or .com), Darwinbox,
+   Freshteam, Greenhouse, Lever. Whenever a search result or a job site shows such
+   an address, add the company with add_companies (careers_url = that address),
+   even when today's opening is not for freshers. Work through city x track combinations you have not
    covered today. Cities: Pune, Bengaluru, Hyderabad, Mumbai, Navi Mumbai, Thane,
    Nashik, Chhatrapati Sambhajinagar (Aurangabad), Nagpur, Kolhapur, Chennai,
    Coimbatore, Noida, Gurugram, Delhi, Ahmedabad, Vadodara, Surat, Indore, Bhopal,

@@ -30,6 +30,7 @@ import { recordSource } from "./collection.mjs";
 import { spendSearch } from "./search-budget.mjs";
 import { readPublicPage } from "./page-reader.mjs";
 import { aiAvailable, extractJobs } from "./ai-reader.mjs";
+import { SearchDown, searchRefused, markSearchDown, searchDown, searchWorking } from "./search-status.mjs";
 
 const RETRY_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_PAGES = 4;
@@ -37,6 +38,8 @@ const MAX_PAGES = 4;
 const unreadable =
   /(?:^|\.)(?:linkedin\.com|naukri\.com|indeed\.com|glassdoor\.[a-z.]+|foundit\.in|ambitionbox\.com|facebook\.com|instagram\.com|x\.com|twitter\.com|youtube\.com)$/i;
 const workdayHost = /\.myworkdayjobs\.com$/i;
+// Hiring systems that give each company its own address: softmason.keka.com.
+const accountHost = /\.(?:keka\.com|zohorecruit\.(?:com|in|eu)|darwinbox\.in|freshteam\.com|recruitee\.com|bamboohr\.com|teamtailor\.com|breezy\.hr)$/i;
 const pathBoardHost =
   /^(?:boards\.greenhouse\.io|job-boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|jobs\.smartrecruiters\.com|careers\.smartrecruiters\.com)$/i;
 const genericWords = new Set([
@@ -64,6 +67,8 @@ export function isEmployerPage(url, company) {
   const { hostname, pathname } = new URL(url);
   const labels = hostname.toLowerCase().split(".");
   if (workdayHost.test(hostname)) return tokens.includes(labels[0]);
+  if (accountHost.test(hostname))
+    return tokens.some((token) => labels[0] === token || (token.length >= 4 && labels[0].startsWith(token)));
   if (pathBoardHost.test(hostname)) {
     const board = pathname.split("/").filter(Boolean)[0]?.toLowerCase() || "";
     return tokens.some((token) => board === token || board.startsWith(token));
@@ -108,7 +113,9 @@ async function search(query, key) {
     headers: { "X-Subscription-Token": key, Accept: "application/json" },
     signal: AbortSignal.timeout(15000),
   });
+  if (searchRefused(response.status)) throw markSearchDown(response.status);
   if (!response.ok) throw new Error(`Search returned HTTP ${response.status}.`);
+  searchWorking();
   return (await response.json()).web?.results || [];
 }
 
@@ -330,7 +337,9 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     .map((row) => ({ website: row.website, ...JSON.parse(row.payload).linkedin }));
   const routeFor = (lead) => knownCompany(lead.company) && linkedInJobUrl(lead.discoveryUrl)
     ? routes.find((route) => isEmployerPage(route.website, lead.company)) : null;
-  let budgetUsed = false;
+  // While the search service refuses us, only leads that need no search are settled.
+  let budgetUsed = Boolean(searchDown(now));
+  let refused = searchDown(now)?.reason || null;
   const spend = async (kind, query) => {
     if (kind === "research" && budgetUsed) return false;
     const ticket = await spendSearch(db, env, kind, query, { now });
@@ -356,8 +365,15 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     } else try {
       found = await researchLead(first, env, spend);
     } catch (error) {
-      found = { outcome: "error", reason: "Research failed: " + error.message };
-      counts.errors++;
+      // The search service refusing us is not this lead's fault: it waits untouched.
+      if (error instanceof SearchDown) {
+        budgetUsed = true;
+        refused = error.message;
+        found = { outcome: "deferred" };
+      } else {
+        found = { outcome: "error", reason: "Research failed: " + error.message };
+        counts.errors++;
+      }
     }
     // Over budget: leave the leads untouched so tomorrow's budget picks them up.
     if (found.outcome === "deferred") {
@@ -423,5 +439,5 @@ export async function researchLeads(db, env, { concurrency = 4, maxGroups = 300,
     }
   }));
   counts.waiting = skipped + counts.deferred;
-  return counts;
+  return refused ? { ...counts, searchDown: refused } : counts;
 }

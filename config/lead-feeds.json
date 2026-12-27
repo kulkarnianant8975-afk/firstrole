@@ -1,0 +1,14 @@
+[
+  {
+    "name": "freshersvoice",
+    "listings": ["https://www.freshersvoice.com/it-software-jobs", "https://www.freshersvoice.com/off-campus-drives/"]
+  },
+  {
+    "name": "freshersrecruitment",
+    "listings": ["https://freshersrecruitment.co.in/"]
+  },
+  {
+    "name": "freshershunt",
+    "listings": ["https://freshershunt.in/off-campus-drive-jobs/off-campus-drive/"]
+  }
+]

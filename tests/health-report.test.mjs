@@ -4,7 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sendHealthReport, healthProblems } from "../scripts/health-report.mjs";
+import { sendHealthReport, healthProblems, healthNumbers } from "../scripts/health-report.mjs";
+import { logAgentStep } from "../server/agent-report.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
@@ -62,4 +63,38 @@ test("a fall in live jobs and an old backup are problems; a healthy day has none
   const bad = healthProblems({ ...base, live: 18, backup: { ageHours: 50 }, engineErrors: ["research: Brave 429"] }, { live: 30 });
   assert.equal(bad.length, 3);
   assert.match(bad.join(" "), /fell from 30 to 18/);
+});
+
+test("the email says what the free engine did, how many companies it watches, and names a dead search service", async () => {
+  const d = db();
+  const hour = 3600_000;
+  // Three hourly cycles in the last day.
+  for (const [ago, checked] of [[1, 120], [2, 80], [3, 60]]) {
+    const cycle = now - ago * hour;
+    await logAgentStep(d, { cycle, step: "research", now: cycle, result: { researched: 0,
+      searchDown: "The web search service's prepaid credit is used up (HTTP 402). Top it up to bring web discovery and lead research back." } });
+    await logAgentStep(d, { cycle, step: "leadFeeds", now: cycle, result: { posts: 4, published: 1, held: 1, companies: 2 } });
+    await logAgentStep(d, { cycle, step: "companies", now: cycle, result: { checked, onSystems: checked / 2, published: 1,
+      found: { added: 0, searches: 0 }, fromAlerts: { tried: 30, found: 10, onSystems: 2 } } });
+  }
+  const add = (id, careers, due) => d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id, id, `https://${id}.example/`, careers, "agent", "ok", 0, due ? 0 : now + hour, "{}");
+  add("a", "https://a.keka.com/careers", false);
+  add("b", "https://b.zohorecruit.in/jobs/Careers", false);
+  add("c", null, true);
+  d.sql.prepare("INSERT INTO companies VALUES ('x','x','https://x.example/',NULL,'agent','duplicate',0,0,'{}')").run();
+  const today = await healthNumbers(d, env, { now });
+  assert.deepEqual([today.engine.cycles, today.engine.companiesChecked, today.engine.onSystems, today.engine.namesTried, today.engine.namesOnSystems,
+    today.engine.blogPosts, today.engine.blogPublished], [3, 260, 130, 90, 6, 12, 3]);
+  assert.deepEqual(today.directory, { total: 3, keka: 1, zoho: 1, due: 1 });
+  assert.match(today.engine.searchDown, /HTTP 402/);
+  const problems = healthProblems({ ...today, agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 } }, { live: 30 });
+  assert.equal(problems.length, 2);
+  assert.match(problems[0], /prepaid credit is used up.*keeps working from the companies it watches/);
+  assert.match(problems[1], /ran only 3 of its 24 hourly cycles/);
+  // A healthy day: every cycle ran, search works, few companies waiting.
+  assert.deepEqual(healthProblems({ agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 }, engineErrors: [],
+    engine: { cycles: 24, searchDown: null }, directory: { total: 900, due: 40 } }, { live: 30 }), []);
+  assert.match(healthProblems({ agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 }, engineErrors: [],
+    engine: { cycles: 24, searchDown: null }, directory: { total: 900, due: 500 } }, { live: 30 }).join(" "), /500 of 900 watched companies are waiting/);
 });

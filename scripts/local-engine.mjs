@@ -15,7 +15,10 @@ function stop(code = 0) {
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => stop());
 
-function start(script, args = []) {
+// restart: the collector is started again when it stops (a crash, or its own
+// watchdog ending a hung cycle), so the website stays up and the engine keeps
+// running. The website stopping still stops everything, and the container restarts.
+function start(script, args = [], { restart = false } = {}) {
   const child = spawn(process.execPath, ['--env-file-if-exists=.env', script, ...args], {
     cwd,
     env: { ...process.env, PORT: process.env.PORT || '8791' },
@@ -29,12 +32,16 @@ function start(script, args = []) {
   });
   child.once('exit', (code, signal) => {
     children.delete(child);
-    if (!stopping) {
-      console.error(`${script} stopped (${signal || code}); stopping the local engine.`);
-      stop(code || 1);
+    if (stopping) return;
+    if (restart) {
+      console.error(`${script} stopped (${signal || code}); starting it again in 30 seconds.`);
+      setTimeout(() => { if (!stopping) start(script, args, { restart }); }, 30_000);
+      return;
     }
+    console.error(`${script} stopped (${signal || code}); stopping the local engine.`);
+    stop(code || 1);
   });
 }
 
 start('scripts/preview.mjs');
-start('scripts/daily-search.mjs', ['--worker']);
+start('scripts/daily-search.mjs', ['--worker'], { restart: true });

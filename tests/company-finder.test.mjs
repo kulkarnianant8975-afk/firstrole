@@ -90,9 +90,13 @@ test("a job board linked from the careers page is read through its free feed", a
   const counts = await checkCompanies(d, {});
   assert.deepEqual([counts.checked, counts.blocked, counts.held], [1, 1, 1]);
   const jobs = d.sql.prepare("SELECT status, payload FROM jobs ORDER BY status").all().map((r) => ({ ...JSON.parse(r.payload), status: r.status }));
+  // The senior role is turned down by the rules and is noted for staff, not stored.
   assert.deepEqual(jobs.map((j) => [j.title, j.status, j.provider, j.board]),
-    [["Senior Python Developer", "rejected", "lever", "boardco"], ["Python Developer", "review", "lever", "boardco"]]);
-  assert.equal(jobs[1].eligibleForApproval || jobs[1].reason.length > 0, true);
+    [["Python Developer", "review", "lever", "boardco"]]);
+  assert.equal(jobs[0].origin, "system:lever");
+  assert.equal(Number.isFinite(jobs[0].firstFoundAt), true);
+  const log = JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload).log;
+  assert.match(log.find((entry) => entry.title === "Senior Python Developer").result, /Not shown/);
 });
 
 test("an Indian city without a country counts as India; another country does not", async () => {
@@ -261,7 +265,7 @@ test("a careers page asking freshers to pay is rejected with the reason", async 
   assert.match(log[0].result, /pay money/);
 });
 
-test("company names from fresher job alerts are looked up once by likely addresses", async (t) => {
+test("company names from IT job alerts are looked up once: hiring-system account first, then likely addresses", async (t) => {
   const d = db();
   const { findAlertCompanies, guessAddresses } = await import("../server/company-finder.mjs");
   assert.deepEqual(guessAddresses("Picoids Technology and Consulting Pvt Ltd").slice(0, 4),
@@ -274,10 +278,20 @@ test("company names from fresher job alerts are looked up once by likely address
   add("c", "Talent Staffing Solutions", "Java Developer Fresher");
   add("d", "Senior Only Co", "Senior Java Developer");
   add("e", "Abroad Soft", "Junior Software Developer", "London, United Kingdom");
+  add("f", "Kekaworks Technologies", "Java Developer");
+  add("g", "Unified Mentor", "Python Developer");
+  const env = { FIRSTROLE_PAGE_PAUSE_MS: "0" };
   const tried = [];
   t.mock.method(globalThis, "fetch", async (input) => {
     const url = String(input);
     tried.push(url);
+    // Kekaworks has a Keka account under its own name; "unifiedmentor" belongs to another company.
+    if (url === "https://kekaworks.keka.com/careers/api/organization/default/careerportalinfo")
+      return Response.json({ name: "Kekaworks Technologies Pvt Ltd" });
+    if (url === "https://unifiedmentor.keka.com/careers/api/organization/default/careerportalinfo")
+      return Response.json({ name: "Unified Infotech" });
+    if (url.includes(".keka.com/careers/api/"))
+      return new Response(null, { status: 302, headers: { location: "/careers/Content/TenantNotFound.html" } });
     if (url === "https://picoids.com/")
       return new Response(`<title>Picoids Technology &amp; Consulting | Software development</title><h1>Picoids</h1>
         <p>${"We build software products and data platforms for clients in Pune. ".repeat(8)}</p>`,
@@ -286,16 +300,20 @@ test("company names from fresher job alerts are looked up once by likely address
       return new Response(`<title>Nowhere</title><p>${"This domain is for sale. ".repeat(20)}</p>`, { headers: { "content-type": "text/html" } });
     return new Response("not found", { status: 404 });
   });
-  const result = await findAlertCompanies(d, {});
-  assert.deepEqual(result, { learned: 2, tried: 2, found: 1 });
-  const companies = d.sql.prepare("SELECT name, website, source FROM companies").all();
-  assert.deepEqual(companies.map((c) => [c.name, c.website, c.source]),
-    [["Picoids Technology and Consulting", "https://picoids.com/", "alert"]]);
+  const result = await findAlertCompanies(d, env);
+  // Any IT vacancy in India teaches the company's name (a staffing firm and a job abroad do not).
+  assert.deepEqual(result, { learned: 5, tried: 5, found: 2, onSystems: 1 });
+  const companies = d.sql.prepare("SELECT name, website, careers_url, source FROM companies ORDER BY name").all();
+  assert.deepEqual(companies.map((c) => [c.name, c.website, c.careers_url, c.source]), [
+    // The Keka account carries the company's own name and its careers address.
+    ["Kekaworks Technologies Pvt Ltd", "https://kekaworks.keka.com/", "https://kekaworks.keka.com/careers", "alert"],
+    ["Picoids Technology and Consulting", "https://picoids.com/", null, "alert"]]);
   assert.deepEqual(d.sql.prepare("SELECT key, status FROM company_names ORDER BY key").all().map((r) => [r.key, r.status]),
-    [["nowhere labs", "not-found"], ["picoids technology consulting", "found"]]);
+    [["kekaworks technologies", "found"], ["nowhere labs", "not-found"], ["picoids technology consulting", "found"],
+      ["senior only", "not-found"], ["unified mentor", "not-found"]]);
   // Each name is tried once.
   const before = tried.length;
-  assert.deepEqual(await findAlertCompanies(d, {}), { learned: 0, tried: 0, found: 0 });
+  assert.deepEqual(await findAlertCompanies(d, env), { learned: 0, tried: 0, found: 0, onSystems: 0 });
   assert.equal(tried.length, before);
 });
 

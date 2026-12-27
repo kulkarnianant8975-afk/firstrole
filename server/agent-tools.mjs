@@ -11,6 +11,7 @@ import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
 import { addCompany, absorbLeads, markAgentRead } from "./company-finder.mjs";
+import { tenantOf } from "./hiring-systems.mjs";
 
 export const AGENT = "claude-agent";
 const DAY = 24 * 60 * 60 * 1000;
@@ -54,16 +55,20 @@ const massRecruiter = /\b(?:tcs|tata consultancy|infosys|wipro|accenture|cogniza
 // A title that itself says the job is for freshers: the only fresher evidence a
 // LinkedIn alert carries.
 export const fresherTitle = /\b(?:freshers?|fresh\s+graduates?|trainee|graduate\s+(?:engineer|developer|analyst|software)|entry.level|new\s+grads?|campus|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?))\b/i;
+// Titles for people starting out that do not say "fresher": worth a look at smaller companies.
+const entryTitle = /\b(?:junior|jr\.?|associate|apprentice)\b/i;
 const LEAD_RETRY = 7 * DAY;
 const COMPANY_REREAD = 20 * 60 * 60 * 1000;
 // read_page returns a page in parts this long, so one long page does not fill the agent's memory.
 const PAGE_CHUNK = 8000;
 const leadKey = (job) => squash(job.company || "") + "|" + squash(job.title || "");
 // Leads from alerts and searches that the agent should find on company sites:
-// in our tracks, recent, not tried in the last week. Fresher titles and smaller
-// companies first, then the newest. Large employers' portals block reading and
-// their alert jobs are rarely for freshers, so only their fresher-titled jobs are
-// given to the agent (those can still go out through the LinkedIn route).
+// in our tracks, recent, not tried in the last week, and with a title for people
+// starting out. In a week of runs the agent worked through 887 alert leads with
+// ordinary titles and not one became a job, so those no longer reach it: their
+// company names go to the company finder instead, which watches the companies'
+// own careers pages. Fresher titles come first; large employers' leads reach the
+// agent only with a fresher title (their portals block reading).
 export function agentLeads(rows, env, now = Date.now()) {
   const seen = new Set();
   return rows
@@ -73,7 +78,7 @@ export function agentLeads(rows, env, now = Date.now()) {
     .map((job) => ({ job, track: TRACKS.includes(job.track) ? job.track : roleFor(job.title || "", job.description || "") }))
     .filter(({ job, track }) => track && !seen.has(leadKey(job)) && seen.add(leadKey(job)))
     .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || "") }))
-    .filter(({ fresher, big }) => fresher || !big)
+    .filter(({ job, fresher, big }) => fresher || (!big && entryTitle.test(job.title || "")))
     .sort((a, b) => (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
 }
 
@@ -91,7 +96,10 @@ export async function getBrief(db, env, now = Date.now()) {
   // Employers 1St-Role watches whose careers pages list vacancies in our tracks and
   // that the agent has not opened in the last 20 hours.
   const pageOf = (c) => String(c.careers_url || c.website).replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  // Companies on a hiring system that 1St-Role reads as data (Keka) need no visit:
+  // every vacancy, with its experience range and date, is already read exactly.
   const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
+    AND json_extract(payload,'$.structured') IS NULL
     AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<? ORDER BY checked_at DESC`).bind(now - COMPANY_REREAD).all()).results
     .filter((c, i, list) => list.findIndex((other) => pageOf(other) === pageOf(c)) === i);
   const reasons = {};
@@ -140,6 +148,15 @@ export async function submitJob(db, env, input, now = Date.now()) {
   if (!validHTTPS(url)) fail("url must be an https address.");
   if (!companyLink(url)) fail("That address is a job site or social network. Find the same job on the company's own website or hiring system.");
   if (!company || !title || !location) fail("company, title and location are required.");
+  // A company on Keka is read by 1St-Role itself, with the employer's own experience
+  // range and posting date. The company joins the watched list; nothing is submitted.
+  const account = tenantOf(url);
+  if (account?.system === "keka") {
+    const added = await addCompany(db, { name: company, website: account.origin + "/", careersUrl: account.careersUrl, source: "agent" });
+    return { outcome: "read_by_1st_role", job_id: await digest(url.split(/[?#]/)[0]),
+      reason: "This company uses Keka. 1St-Role reads its whole vacancy list itself every few hours, with the employer's own experience range and posting date, and shows every vacancy that fits. " +
+        (added ? "The company is now on the watched list." : "The company is already watched.") + " Do not submit Keka pages; move on." };
+  }
   if (excerpt.length < MIN_EXCERPT) fail(`description_excerpt must be at least ${MIN_EXCERPT} characters copied from the page.`);
   if (!quote) fail("experience_quote is required: the exact sentence that says freshers, 0–1 years or 0–2 years can apply.");
   if (postedDate && !/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) fail("posted_date must be YYYY-MM-DD.");
@@ -191,7 +208,7 @@ export async function submitJob(db, env, input, now = Date.now()) {
   const before = existing ? JSON.parse(existing.payload) : null;
   if (before) job = keepFullTime(before, job);
   // Pages without a posted date count their 30 days from when 1St-Role first found the job.
-  job = { ...job, firstFoundAt: before?.firstFoundAt || now };
+  job = { ...job, firstFoundAt: before?.firstFoundAt || now, origin: before?.origin || "agent" };
   if (fullTimeReason && heldOnlyForFullTime({ ...job, ...assess(job), status: "review" }, now))
     job = { ...job, fullTimeConfirmed: { by: AGENT, at: now, hash: job.hash, reason: fullTimeReason } };
   job = decide(job);

@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE } from "./policy.mjs";
+import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE, carryOver } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -10,6 +10,8 @@ import {
   read,
 } from "./providers.mjs";
 import { recheckOfficialPage } from "./lead-research.mjs";
+import { inspectKeka } from "./hiring-systems.mjs";
+import { searchDown } from "./search-status.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
 import { companyStats, linkedinApplyLinks } from "./company-finder.mjs";
 import { aiConfigured, aiProviders } from "./ai-reader.mjs";
@@ -160,7 +162,7 @@ const REFERRAL_CACHE_MS = 14 * 24 * 60 * 60 * 1000;
 
 const DAILY_OWNER = "__firstrole_daily__";
 const SEARCH_INTERVAL_HOURS = 4;
-const MAX_TASKS_PER_RUN = 420;
+const MAX_TASKS_PER_RUN = 600;
 const defaultPreferences = { track: null, location: "", remote: false };
 
 function configuredValues(value) {
@@ -260,12 +262,15 @@ async function executeTask(db, env, task) {
     try {
       let fresh = old.provider === "official-page"
         ? await recheckOfficialPage(old, env)
+        : old.provider === "keka"
+        ? await inspectKeka(old.board, old.requisitionId, old.company, old.careerUrl, env, old.hash)
         : company
         ? await inspectOne(company, old.requisitionId)
         : old.provider && old.board && old.requisitionId && old.provider !== "official-html"
           ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
           : (() => { throw new Error("The approved employer source is no longer configured."); })();
-      fresh = keepFullTime(old, fresh);
+      // Who found the job and when it was first found stay with it through every re-read.
+      fresh = carryOver(old, keepFullTime(old, fresh));
       const autoApprove = env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" &&
         assess(fresh).eligibleForApproval === true;
       fresh.staffReviewed = autoApprove || Boolean(old.staffReviewed && old.hash && old.hash === fresh.hash);
@@ -281,6 +286,9 @@ async function executeTask(db, env, task) {
     }
   }
   if (task.type === "web") {
+    // No search is spent while the search service refuses us (credit used up, key revoked).
+    if (searchDown())
+      return { jobs: [], coverage: "Skipped: " + searchDown().reason };
     const ticket = await spendSearch(db, env, "discovery", webSearchParams(task.track, task).toString(),
       { repeatWithinMs: REPEAT_SEARCH_MS });
     if (!ticket.ok)
@@ -400,13 +408,15 @@ export async function advanceDaily(env) {
     ).bind(DAILY_OWNER).first();
     if (!row) row = await db.prepare("SELECT * FROM runs WHERE id=? AND owner=?").bind(id, DAILY_OWNER).first();
     if (!row) {
-      const approved = await all(db,
-        "SELECT * FROM jobs WHERE status IN ('verified','review') ORDER BY status DESC, checked_at ASC LIMIT 500");
+      // Only jobs read from an employer's own page can be rechecked; alert leads
+      // (thousands of them) must not crowd those out of the list.
+      const approved = await all(db, `SELECT * FROM jobs WHERE status IN ('verified','review')
+        AND json_extract(payload,'$.official')=1 ORDER BY status DESC, checked_at ASC LIMIT 3000`);
       const rechecks = approved.map(decode)
         .filter((job) => job.official && job.provider && job.requisitionId &&
           (job.status === "verified" || job.eligibleForApproval ||
             assess({ ...job, independentCheck: true }).eligibleForApproval))
-        .slice(0, 200).map((job) => ({ type: "recheck", jobId: job.id,
+        .slice(0, 400).map((job) => ({ type: "recheck", jobId: job.id,
           label: `Recheck · ${job.company} · ${job.title}` }));
       row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())], env);
     }
