@@ -83,10 +83,13 @@ test("the email says what the free engine did, how many companies it watches, an
   add("b", "https://b.zohorecruit.in/jobs/Careers", false);
   add("c", null, true);
   d.sql.prepare("INSERT INTO companies VALUES ('x','x','https://x.example/',NULL,'agent','duplicate',0,0,'{}')").run();
+  // Newly found companies not read yet are in line, not overdue: AI page reads set their pace.
+  d.sql.prepare("INSERT INTO companies VALUES ('n1','n1','https://n1.example/',NULL,'alert','new',0,0,'{}')").run();
+  d.sql.prepare("INSERT INTO companies VALUES ('n2','n2','https://n2.example/',NULL,'search','waiting',0,0,'{}')").run();
   const today = await healthNumbers(d, env, { now });
   assert.deepEqual([today.engine.cycles, today.engine.companiesChecked, today.engine.onSystems, today.engine.namesTried, today.engine.namesOnSystems,
     today.engine.blogPosts, today.engine.blogPublished], [3, 260, 130, 90, 6, 12, 3]);
-  assert.deepEqual(today.directory, { total: 3, keka: 1, zoho: 1, due: 1 });
+  assert.deepEqual(today.directory, { total: 5, keka: 1, zoho: 1, due: 1, queued: 2 });
   assert.match(today.engine.searchDown, /HTTP 402/);
   const problems = healthProblems({ ...today, agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 } }, { live: 30 });
   assert.equal(problems.length, 2);

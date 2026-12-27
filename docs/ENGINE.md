@@ -55,7 +55,12 @@ hiring system need no confirmation.
    - on Keka: one request each, up to 400 a cycle. Read again after 6 hours while
      the company has a job freshers can apply to, 12 hours while it lists jobs in
      our tracks, a day otherwise, 3 days once it has stayed empty for a week.
-   - ordinary careers pages: up to 60 a cycle, once a day.
+   - ordinary careers pages: up to 60 a cycle, once a day, known employers first.
+   - AI page reads are one daily allowance (`FIRSTROLE_AI_PAGES_PER_DAY`, 150).
+     A third of it is kept for known employers until the last three hours of the
+     India day. Newly found companies use the rest; once it is used, the ones not
+     read yet wait in line without being fetched (`queued`) and are read on a
+     later day. This allowance sets how fast newly found companies are read.
    - the cycle stops taking new companies after 25 minutes; the rest wait an hour.
 5. Remove jobs on job-board pages and hide duplicate jobs.
 6. Send alerts, the health email and notifications.

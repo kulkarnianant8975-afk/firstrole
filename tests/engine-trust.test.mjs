@@ -6,7 +6,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
-import { checkCompanies, findAlertCompanies, jobSiteSigns, isJobSite, employerConfirmed, companiesToConfirm } from "../server/company-finder.mjs";
+import { checkCompanies, findAlertCompanies, jobSiteSigns, isJobSite, employerConfirmed, companiesToConfirm, aiCapForNewCompanies } from "../server/company-finder.mjs";
+import { indiaDayStart } from "../server/search-budget.mjs";
 import { dropBoardJobs } from "../server/job-quality.mjs";
 import { getBrief, submitJob, confirmEmployerSite } from "../server/agent-tools.mjs";
 import { handleAPI } from "../server/api.mjs";
@@ -288,4 +289,42 @@ test("the agent cannot hand in a job from a job site, and a name that leads to a
     title: "Python Developer (Fresher)", location: "Pune", experience_quote: "Freshers can apply.",
     description_excerpt: "HireNest Pune Full-time. Freshers can apply. Python and SQL. " + "x".repeat(120) }), /on a job site, not an employer's own site/);
   assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM jobs WHERE json_extract(payload,'$.official')=1").get().n, 0);
+});
+
+test("known employers come first for the day's AI reads; newly found companies use their share and then wait in line", async (t) => {
+  const d = db();
+  const ai = { ...env, GEMINI_API_KEY: "g", FIRSTROLE_AI_PAGES_PER_DAY: "6" };
+  const morning = indiaDayStart(Date.now()) + 2 * 3600_000;
+  // A third of the allowance is kept for known employers until the last three hours of the day.
+  assert.deepEqual([aiCapForNewCompanies(ai, morning), aiCapForNewCompanies(ai, morning + 20 * 3600_000), aiCapForNewCompanies(env, morning)], [3, 6, 97]);
+  const add = (id, source, due = 0) => d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(id, id + " Software", `https://${id}.example/`, `https://${id}.example/careers`, source, "new", 0, due, "{}");
+  // The newly found ones were added first; the known employer is still read first.
+  for (const id of ["found1", "found2", "found3"]) add(id, "alert");
+  add("known1", "sheet");
+  add("known2", "sheet", morning + 30 * 60_000);
+  const page = (id) => `<html><head><title>Careers | ${id} Software</title></head><body><h1>Current Openings</h1>
+    <h2>Python Developer</h2><p>Freshers can apply. Experience: 0-1 years. Full-time role. Skills: Python, Django and SQL.</p>
+    <footer>Baner Road, Pune, Maharashtra</footer></body></html>`;
+  const seen = [];
+  serve(t, (url) => url.includes("generativelanguage.googleapis.com")
+    ? gemini([{ title: "Python Developer", company: "", location: "", employment_type: "Full-time", url: "", experience_quote: "Experience: 0-1 years.",
+      excerpt: "Freshers can apply. Experience: 0-1 years. Full-time role. Skills: Python, Django and SQL." }])
+    : /^https:\/\/(\w+)\.example\/careers$/.test(url) ? page(url.match(/^https:\/\/(\w+)\./)[1]) : undefined, seen);
+  const status = () => Object.fromEntries(d.sql.prepare("SELECT id, status FROM companies").all().map((c) => [c.id, c.status]));
+  const reads = () => d.sql.prepare("SELECT COUNT(*) AS n FROM search_log WHERE kind='ai'").get().n;
+  // Morning: the known employer and two found companies are read; the third found one meets the cap.
+  let counts = await checkCompanies(d, ai, { now: morning });
+  assert.deepEqual([counts.aiReads, counts.published, counts.held, counts.waiting, counts.toConfirm], [3, 1, 2, 1, 2]);
+  assert.deepEqual(status(), { found1: "ok", found2: "ok", found3: "waiting", known1: "ok", known2: "new" });
+  // An hour later: another found company is not fetched at all, while the known employer due now still gets its read.
+  add("found4", "alert");
+  seen.length = 0;
+  counts = await checkCompanies(d, ai, { now: morning + 3600_000 });
+  assert.deepEqual([counts.aiReads, counts.published, counts.queued, reads()], [1, 1, 1, 4]);
+  assert.equal(seen.some((url) => url.includes("found4.example")), false);
+  assert.deepEqual([status().known2, status().found4], ["ok", "new"]);
+  // Late in the day what is left is open to everyone.
+  counts = await checkCompanies(d, ai, { now: morning + 20 * 3600_000 });
+  assert.deepEqual([counts.aiReads, counts.queued, status().found4, reads()], [1, 0, "ok", 5]);
 });

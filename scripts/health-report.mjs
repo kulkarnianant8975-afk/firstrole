@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { visible, assess, TRACKS } from "../server/policy.mjs";
 import { adminEmails } from "../server/registrations.mjs";
 import { searchUsage } from "../server/search-budget.mjs";
-import { companiesToConfirm } from "../server/company-finder.mjs";
+import { companiesToConfirm, directoryNumbers } from "../server/company-finder.mjs";
 
 // Once a day (after 08:00 India time) the owner gets one email: live jobs, what the
 // research agent and the free engine did in the last 24 hours, backups, and a list
@@ -52,11 +52,7 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     // The search service's own words when it refuses us (credit used up, key revoked).
     searchDown: [latest("research").searchDown, latest("companies").found?.searchDown].find(Boolean) || null,
   };
-  const directory = await db.prepare(`SELECT COUNT(*) AS total,
-      SUM(CASE WHEN careers_url LIKE 'https://%.keka.com/%' THEN 1 ELSE 0 END) AS keka,
-      SUM(CASE WHEN careers_url LIKE 'https://%.zohorecruit.%' THEN 1 ELSE 0 END) AS zoho,
-      SUM(CASE WHEN next_check_at<=? THEN 1 ELSE 0 END) AS due
-    FROM companies WHERE status NOT IN ('not-employer','duplicate')`).bind(now).first();
+  const directory = await directoryNumbers(db, now);
   // Where the jobs that went live in the last 24 hours came from.
   const originOf = (job) => String(job.origin || "").startsWith("system:") ? "hiring systems"
     : String(job.origin || "").startsWith("feed:") ? "fresher blogs"
@@ -81,7 +77,7 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     newLiveBy: freshLive.reduce((all, job) => ({ ...all, [originOf(job)]: (all[originOf(job)] || 0) + 1 }), {}),
     agentActivity, students: { total: students?.total || 0, fresh: students?.fresh || 0 },
     companies, engineErrors, usage, backup, engine,
-    directory: { total: directory?.total || 0, keka: directory?.keka || 0, zoho: directory?.zoho || 0, due: directory?.due || 0 },
+    directory,
     toConfirm: { companies: unconfirmed.length, jobs: unconfirmed.reduce((sum, company) => sum + company.jobs.length, 0),
       overdue: unconfirmed.filter((company) => now - company.waitingSince > 36 * HOUR).length },
   };
@@ -128,7 +124,8 @@ function render(today, yesterday, problems, site) {
         `(${today.engine.onSystems} read straight from their hiring system), looked up ${today.engine.namesTried} company names from job alerts ` +
         `(${today.engine.namesFound} found, ${today.engine.namesOnSystems} of them on a hiring system) and followed ${today.engine.blogPosts} blog posts ` +
         `to employers' own pages (${today.engine.blogPublished} jobs published, ${today.engine.blogHeld} held, ${today.engine.blogCompanies} companies added).`,
-      `Watched companies: ${today.directory.total} (${today.directory.keka} on Keka, ${today.directory.zoho} on Zoho Recruit); ${today.directory.due} waiting for their next check.`,
+      `Watched companies: ${today.directory.total} (${today.directory.keka} on Keka, ${today.directory.zoho} on Zoho Recruit); ${today.directory.due} waiting for their next check.` +
+        (today.directory.queued ? ` ${today.directory.queued} newly found companies are in line for their first read: AI page reads (${used("ai")} used today) set that pace, and known employers are read first.` : ""),
       `Web search service: ${today.engine.searchDown ? "NOT working. " + today.engine.searchDown : "working, or not needed in the last cycle."}`,
     ] : []),
     ...(today.toConfirm ? [`Newly found companies waiting for the one-time employer check: ${today.toConfirm.companies}` +

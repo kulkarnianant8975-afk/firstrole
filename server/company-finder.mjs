@@ -11,7 +11,7 @@ import { jobObjects, postedOnlyAbroad } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
-import { spendSearch, indiaDayStart } from "./search-budget.mjs";
+import { spendSearch, indiaDayStart, searchLimit, searchUsage } from "./search-budget.mjs";
 import { readPublicPage, renderPage, browserConfigured, BlockedError } from "./page-reader.mjs";
 import { judgePosting, officialJob, aiPosting, companyTokens, titlesMatch, isEmployerPage } from "./lead-research.mjs";
 import { aiConfigured, aiAvailable, extractJobs, QuotaError } from "./ai-reader.mjs";
@@ -158,6 +158,47 @@ export function employerConfirmed(company, saved = null) {
   if (payload.confirmed || VOUCHED_SOURCES.has(company.source)) return true;
   return Boolean(tenantOf(company.careers_url || "") || tenantOf(company.website) ||
     boardOf(company.careers_url || "") || boardOf(company.website));
+}
+
+// AI page reads are one daily allowance shared by every company. Companies known
+// to be employers come first: a third of the allowance is kept for them until the
+// last three hours of the India day, so a rush of newly found companies cannot
+// use it up and leave a known employer's new vacancy unread until tomorrow.
+const AI_SHARE_KEPT = 0.35;
+export function aiCapForNewCompanies(env, now = Date.now()) {
+  const limit = searchLimit(env, "ai");
+  return now - indiaDayStart(now) >= 21 * HOUR ? limit : limit - Math.ceil(limit * AI_SHARE_KEPT);
+}
+
+// Companies due for a read that are not on Keka, known employers first. Newly
+// found companies that were never read wait in line (queued) once their share of
+// the day's AI reads is used: fetching them would only end at "limit reached".
+async function dueOrdinary(db, { now, limit, newShareSpent }) {
+  const rows = (await db.prepare(`SELECT id, source, website, careers_url, status, json_extract(payload,'$.confirmed') AS confirmed
+    FROM companies WHERE next_check_at<=? AND (careers_url IS NULL OR careers_url NOT LIKE ?) ORDER BY next_check_at ASC`)
+    .bind(now, kekaAddress).all()).results;
+  const known = [], found = [];
+  for (const row of rows) (employerConfirmed(row, { confirmed: row.confirmed }) ? known : found).push(row);
+  const unread = (row) => ["new", "waiting"].includes(row.status);
+  const taken = [...known, ...(newShareSpent ? found.filter((row) => !unread(row)) : found)].slice(0, limit);
+  const companies = [];
+  for (const { id } of taken) companies.push(await db.prepare("SELECT * FROM companies WHERE id=?").bind(id).first());
+  return { companies: companies.filter(Boolean), queued: newShareSpent ? found.filter(unread).length : 0 };
+}
+
+// The watched list in numbers, for the daily email. queued: newly found companies
+// not read yet; they are not counted as overdue, because the AI allowance sets their pace.
+export async function directoryNumbers(db, now = Date.now()) {
+  const rows = (await db.prepare(`SELECT source, website, careers_url, status, next_check_at, json_extract(payload,'$.confirmed') AS confirmed
+    FROM companies WHERE status NOT IN ('not-employer','duplicate')`).all()).results;
+  const queued = (row) => ["new", "waiting"].includes(row.status) && !employerConfirmed(row, { confirmed: row.confirmed });
+  return {
+    total: rows.length,
+    keka: rows.filter((row) => /^https:\/\/[^/]+\.keka\.com\//.test(row.careers_url || "")).length,
+    zoho: rows.filter((row) => /^https:\/\/[^/]+\.zohorecruit\./.test(row.careers_url || "")).length,
+    due: rows.filter((row) => row.next_check_at <= now && !queued(row)).length,
+    queued: rows.filter(queued).length,
+  };
 }
 
 // The agent or staff vouch for a company: it is read afresh in the next run, so
@@ -913,17 +954,22 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
   const started = Date.now();
   const onSystems = (await db.prepare(`SELECT * FROM companies WHERE next_check_at<=? AND careers_url LIKE ?
     ORDER BY next_check_at ASC LIMIT ?`).bind(now, kekaAddress, systemLimit).all()).results;
-  const ordinary = (await db.prepare(`SELECT * FROM companies WHERE next_check_at<=? AND (careers_url IS NULL OR careers_url NOT LIKE ?)
-    ORDER BY next_check_at ASC LIMIT ?`).bind(now, kekaAddress, limit).all()).results;
-  const due = [...onSystems, ...ordinary];
+  // Newly found companies may use the day's AI reads up to this many in all.
+  const aiOn = aiConfigured(env) && searchLimit(env, "ai") > 0;
+  const capNew = aiCapForNewCompanies(env, now);
+  let newShareSpent = aiOn && (await searchUsage(db, env, now)).ai.today >= capNew;
+  const ordinary = await dueOrdinary(db, { now, limit, newShareSpent });
+  const due = [...onSystems, ...ordinary.companies];
   const counts = { dropped, merged, checked: 0, unchanged: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, waiting: 0,
-    errors: 0, pagesRead: 0, old: 0, leadsAbsorbed: 0, heldNotStored: 0, deferred: 0, onSystems: 0, closed: 0, toConfirm: 0 };
+    errors: 0, pagesRead: 0, old: 0, leadsAbsorbed: 0, heldNotStored: 0, deferred: 0, onSystems: 0, closed: 0, toConfirm: 0,
+    queued: ordinary.queued };
   // Companies with jobs held until the company is confirmed as an employer.
   const heldForCompany = new Set((await db.prepare(`SELECT DISTINCT json_extract(payload,'$.companyId') AS id FROM jobs
     WHERE status='review' AND json_extract(payload,'$.employerUnconfirmed')=1`).all()).results.map((row) => row.id));
-  const spend = async (kind, query) => {
-    const ticket = await spendSearch(db, env, kind, query, { now });
+  const spender = (capped) => async (kind, query) => {
+    const ticket = await spendSearch(db, env, kind, query, { now, ...(capped ? { cap: capNew } : {}) });
     if (ticket.ok) counts.aiReads++;
+    else if (capped) newShareSpent = true;
     return ticket.ok;
   };
   for (const [index, company] of due.entries()) {
@@ -933,6 +979,13 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     }
     const saved = JSON.parse(company.payload || "{}");
     const confirmed = employerConfirmed(company, saved);
+    // The share of AI reads for newly found companies ran out during this run:
+    // the unread ones left wait in line instead of being fetched for nothing.
+    if (newShareSpent && !confirmed && ["new", "waiting"].includes(company.status)) {
+      counts.queued++;
+      continue;
+    }
+    const spend = spender(aiOn && !confirmed);
     // The second read of a page is shared by every vacancy on it.
     const rereads = new Map();
     // A job from a company not yet confirmed as an employer is held, whatever else passes.

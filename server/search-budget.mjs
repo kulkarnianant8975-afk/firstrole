@@ -36,8 +36,9 @@ export function indiaDayStart(now = Date.now()) {
 
 // Reserves one search. The count and the insert are one statement, so parallel
 // workers cannot pass the limit together. With repeatWithinMs, a query already
-// sent in that window is not sent again.
-export async function spendSearch(db, env, kind, query, { repeatWithinMs = 0, now = Date.now() } = {}) {
+// sent in that window is not sent again. cap lowers the day's limit for this
+// caller, so part of the allowance stays for others.
+export async function spendSearch(db, env, kind, query, { repeatWithinMs = 0, now = Date.now(), cap } = {}) {
   const key = await digest(query);
   if (repeatWithinMs) {
     const recent = await db.prepare("SELECT id FROM search_log WHERE query_key=? AND created_at>? LIMIT 1")
@@ -46,7 +47,8 @@ export async function spendSearch(db, env, kind, query, { repeatWithinMs = 0, no
   }
   const result = await db.prepare(`INSERT INTO search_log (query_key,kind,query,created_at)
     SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM search_log WHERE kind=? AND created_at>=?) < ?`)
-    .bind(key, kind, query.slice(0, 500), now, kind, indiaDayStart(now), searchLimit(env, kind)).run();
+    .bind(key, kind, query.slice(0, 500), now, kind, indiaDayStart(now),
+      cap === undefined ? searchLimit(env, kind) : Math.min(searchLimit(env, kind), cap)).run();
   return result.meta.changes ? { ok: true } : { ok: false, reason: "budget" };
 }
 
