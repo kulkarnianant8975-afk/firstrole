@@ -208,7 +208,7 @@ export async function companiesToConfirm(db, now = Date.now()) {
     const { employerUnconfirmed, ...job } = JSON.parse(row.payload);
     if (!job.companyId) continue;
     // Evidence age is ignored: confirming re-reads the page.
-    const current = { ...job, checkedAt: now };
+    const current = { ...job, checkedAt: now, staffReviewed: false };
     if (!assess(current, now).eligibleForApproval && !assess({ ...current, independentCheck: true }, now).eligibleForApproval) continue;
     if (!byCompany.has(job.companyId)) byCompany.set(job.companyId, []);
     byCompany.get(job.companyId).push({ job_id: row.id, title: job.title, url: job.officialUrl, heldSince: job.firstFoundAt || row.checked_at });

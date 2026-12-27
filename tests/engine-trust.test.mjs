@@ -219,6 +219,9 @@ test("a member of staff approving a new company's job confirms the company in th
   const request = (path, body) => new Request("https://firstrole.test/api" + path, { method: "POST",
     headers: { "oai-authenticated-user-id": "owner", origin: "https://firstrole.test", "content-type": "application/json" }, body: JSON.stringify(body) });
   const api = { DB: d, FIRSTROLE_STAFF_IDS: "owner" };
+  // The admin lists it as ready for a person, marked as a new company.
+  const state = await (await handleAPI(new Request("https://firstrole.test/api/state", { headers: { "oai-authenticated-user-id": "owner" } }), api)).json();
+  assert.deepEqual(state.review.filter((job) => job.official).map((job) => [job.title, job.newCompany, job.fullTimeOnly]), [["Java Developer", true, false]]);
   // Looking at it again without approving leaves the hold in place.
   const looked = await (await handleAPI(request(`/jobs/${held.id}/recheck`, {}), api)).json();
   assert.deepEqual([looked.status, looked.reason, looked.firstFoundAt], ["review", EMPLOYER_UNCONFIRMED, held.firstFoundAt]);

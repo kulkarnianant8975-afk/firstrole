@@ -55,9 +55,10 @@ import AgentReport from "./AgentReport";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./styles.css";
-// Official jobs staff can publish now: fully checked, or held only because the
-// page never says full-time (staff confirm that).
-const readyToPublish = (j) => Boolean(j.eligibleForApproval || j.fullTimeOnly);
+// Official jobs staff can publish now: fully checked, held only because the page
+// never says full-time (staff confirm that), or held only because the company is
+// new to 1St-Role (staff confirm it is a real employer).
+const readyToPublish = (j) => Boolean(j.eligibleForApproval || j.fullTimeOnly || j.newCompany);
 const icons = {
   "Java Developer": Code2,
   "Python Developer": Braces,
@@ -1629,6 +1630,8 @@ function App() {
                                   ? "Ready"
                                   : j.fullTimeOnly
                                     ? "Confirm full-time"
+                                  : j.newCompany
+                                    ? "Confirm company"
                                   : j.status === "rejected"
                                     ? "Excluded"
                                     : "Held"}
@@ -2519,7 +2522,9 @@ function App() {
                       ? "Eligible for publish"
                       : selected.fullTimeOnly
                         ? "Fresher checks passed; the page does not say full-time"
-                        : "Held / Excluded",
+                        : selected.newCompany
+                          ? "Every check passed; the company is new and needs one confirmation"
+                          : "Held / Excluded",
                 ],
               ].map(([label, ok, detail]) => (
                 <div className="check-row" key={label}>
@@ -2707,6 +2712,15 @@ function App() {
                       contract, freelance or part-time role.
                     </label>
                   </>
+                )}
+                {selected.newCompany && (
+                  <p className="muted" style={{ fontSize: 12.5, margin: 0 }}>
+                    Every check passed. 1St-Role found this company by itself, so nobody has yet
+                    confirmed that it is a real employer. Open the company's website and publish only
+                    if it is the hiring company's own site, not a job site, a staffing firm or a
+                    training institute. Publishing also confirms the company: its later jobs will
+                    publish by themselves.
+                  </p>
                 )}
                 <label>
                   <input

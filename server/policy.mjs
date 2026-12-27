@@ -456,6 +456,14 @@ export function heldOnlyForFullTime(job, now = Date.now()) {
 // Every rule passes, but the company itself has not been confirmed as an employer.
 export const EMPLOYER_UNCONFIRMED =
   "New company: every check passed. Its jobs are shown once the research agent or a member of staff confirms this is the employer's own site.";
+// True when the only thing holding an official job is that its company has not
+// been confirmed as an employer. Evidence age is ignored because approving
+// re-reads the page.
+export function heldOnlyForEmployerCheck(job, now = Date.now()) {
+  if (!job.official || job.status === "rejected" || !job.employerUnconfirmed) return false;
+  const { employerUnconfirmed, ...open } = job;
+  return assess({ ...open, checkedAt: now, staffReviewed: false }, now).eligibleForApproval === true;
+}
 export function assess(job, now = Date.now()) {
   const t = plain(job.description),
     title = job.title || "";

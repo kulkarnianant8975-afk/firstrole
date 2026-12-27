@@ -1,5 +1,5 @@
 import {collectLeads, recordSource} from "./collection.mjs";
-import { assess, visible, keepFullTime, heldOnlyForFullTime, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE, carryOver, FULL_TIME_UNSTATED } from "./policy.mjs";
+import { assess, visible, keepFullTime, heldOnlyForFullTime, heldOnlyForEmployerCheck, leadExclusion, leadTooOld, postedTooLongAgo, validHTTPS, companyLink, linkedInJobUrl, TRACKS, MAX_AGE, LEAD_MAX_AGE, carryOver, FULL_TIME_UNSTATED } from "./policy.mjs";
 import {
   registry,
   discoverCompany,
@@ -639,6 +639,9 @@ export async function handleAPI(request, env) {
               validHTTPS(j.discoveryUrl) && !leadExclusion(j) && !leadTooOld(j, env),
             // An official fresher job whose page never says full-time: staff confirm it.
             fullTimeOnly: heldOnlyForFullTime(j),
+            // Every check passed, but 1St-Role found the company by itself: staff confirm
+            // it is a real employer by publishing the job.
+            newCompany: heldOnlyForEmployerCheck(j),
           })),
         runs: (staff ? runs : []).map((r) => ({
           ...decode(r),
