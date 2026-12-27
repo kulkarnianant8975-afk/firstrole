@@ -7,11 +7,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { checkCompanies, addCompany, mergeDuplicateCompanies, notAnEmployerSite, findCompanies } from "../server/company-finder.mjs";
 import { hideDuplicateJobs, dropBoardJobs } from "../server/job-quality.mjs";
 import { readLeadFeeds, postLinks, employerLinks, followEmployerLink } from "../server/lead-feeds.mjs";
-import { getBrief, confirmFullTime } from "../server/agent-tools.mjs";
+import { getBrief, confirmFullTime, confirmEmployerSite } from "../server/agent-tools.mjs";
 import { researchLeads } from "../server/lead-research.mjs";
 import { resetSystems } from "../server/hiring-systems.mjs";
 import { searchWorking, searchDown } from "../server/search-status.mjs";
-import { visible, assess, carryOver, sameJobKey, experienceRange, experienceConflict } from "../server/policy.mjs";
+import { visible, assess, carryOver, sameJobKey, experienceRange, experienceConflict, EMPLOYER_UNCONFIRMED } from "../server/policy.mjs";
 
 function db() {
   const sql = new DatabaseSync(":memory:");
@@ -219,7 +219,7 @@ test("the experience field of a hiring system is read as years, and decides befo
   assert.equal(assess(job({ min: 0, max: 1 }, "Full-time role. Minimum 3 years of experience in Java is required.")).status, "review");
 });
 
-test("a fresher blog gives only the employer's own link: that page is read, judged and published; the blog never is", async (t) => {
+test("a fresher blog gives only the employer's own link: that page is read and judged, and shown once the employer is confirmed; the blog never is", async (t) => {
   resetSystems();
   const d = db();
   const posting = { "@context": "https://schema.org", "@type": "JobPosting", title: "Associate Software Engineer",
@@ -251,11 +251,22 @@ test("a fresher blog gives only the employer's own link: that page is read, judg
     ["https://careers.bigco.example/jobs/1"]);
   const list = [{ name: "fresherblog", listings: ["https://fresherblog.example/it-jobs"] }];
   const counts = await readLeadFeeds(d, env, { list });
-  assert.deepEqual([counts.posts, counts.links, counts.published, counts.companies, counts.noLink], [3, 2, 1, 1, 1]);
-  const [job] = jobs(d);
-  assert.deepEqual([job.title, job.status, job.company, job.officialUrl, job.origin, job.foundBy],
-    ["Associate Software Engineer", "verified", "BigCo", "https://careers.bigco.example/jobs/1", "feed:fresherblog", "lead-feed"]);
+  assert.deepEqual([counts.posts, counts.links, counts.published, counts.held, counts.companies, counts.noLink], [3, 2, 0, 1, 1, 1]);
+  // Every rule passes, but a program found this site: it waits for the one-time employer check.
+  let [job] = jobs(d);
+  assert.deepEqual([job.title, job.status, job.company, job.officialUrl, job.origin, job.foundBy, job.reason],
+    ["Associate Software Engineer", "review", "BigCo", "https://careers.bigco.example/jobs/1", "feed:fresherblog", "lead-feed", EMPLOYER_UNCONFIRMED]);
+  const brief = await getBrief(d, env);
+  assert.deepEqual(brief.companies_to_confirm.map((c) => [c.company, c.website, c.found_from, c.jobs.map((j) => j.title)]),
+    [["BigCo", "https://careers.bigco.example/", "feed", ["Associate Software Engineer"]]]);
+  // The agent opens the site and confirms it: the job is read again and shown.
+  const confirmed = await confirmEmployerSite(d, env, { company_id: brief.companies_to_confirm[0].company_id, employer: true,
+    reason: "BigCo's own careers site: it describes its products and lists jobs in its own teams." });
+  assert.deepEqual([confirmed.outcome, confirmed.jobs.map((j) => j.outcome)], ["confirmed", ["published"]]);
+  [job] = jobs(d);
+  assert.deepEqual([job.status, job.reviewedBy, job.employerUnconfirmed, job.origin], ["verified", "claude-agent", undefined, "feed:fresherblog"]);
   assert.equal(visible(job), true);
+  assert.deepEqual((await getBrief(d, env)).companies_to_confirm, []);
   // Both employers are watched from now on; the blog is not among them.
   assert.deepEqual(d.sql.prepare("SELECT name, website, careers_url, source FROM companies ORDER BY name").all().map((row) => Object.values(row)),
     [["BigCo", "https://careers.bigco.example/", null, "feed"], ["NewCo Systems", "https://newco.keka.com/", "https://newco.keka.com/careers", "feed"]]);

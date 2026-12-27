@@ -13,7 +13,7 @@ import { recheckOfficialPage } from "./lead-research.mjs";
 import { inspectKeka } from "./hiring-systems.mjs";
 import { searchDown } from "./search-status.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
-import { companyStats, linkedinApplyLinks } from "./company-finder.mjs";
+import { companyStats, linkedinApplyLinks, confirmEmployer } from "./company-finder.mjs";
 import { aiConfigured, aiProviders } from "./ai-reader.mjs";
 import { browserConfigured, readPublicPage } from "./page-reader.mjs";
 import { handleStudent, applicationsFor, resumeInfo, MAX_RESUME_BYTES } from "./student.mjs";
@@ -850,7 +850,11 @@ export async function handleAPI(request, env) {
         throw err(e.message, 409);
       }
       const unchanged = Boolean(old.hash && old.hash === fresh.hash);
-      fresh = keepFullTime(old, fresh);
+      // Who found the job, and when, stays with it. A member of staff approving a
+      // new company's job vouches for the company, so that hold is lifted here.
+      const approving = check[2] === "approve";
+      const { employerUnconfirmed: heldForCompany, ...known } = old;
+      fresh = carryOver(approving ? known : old, keepFullTime(old, fresh));
       // Staff may confirm full-time only for a job held for that reason alone.
       if (check[2] === "approve" && body.fullTimeConfirmed === true && unchanged) {
         if (!heldOnlyForFullTime({ ...fresh, status: old.status }))
@@ -864,8 +868,12 @@ export async function handleAPI(request, env) {
       if (check[2] === "approve" && !unchanged)
         fresh.reason =
           "The evidence changed or has not been reviewed yet. Read the updated full description, then approve again.";
+      // The approval did not go through: the company stays unconfirmed.
+      if (heldForCompany && approving && fresh.status !== "verified") fresh.employerUnconfirmed = true;
       if (!(await replaceJob(db, fresh, previous)))
         throw err("Another review updated this vacancy. Refresh the evidence before trying again.", 409);
+      if (heldForCompany && approving && fresh.status === "verified" && fresh.companyId)
+        await confirmEmployer(db, fresh.companyId, owner);
       return json(fresh);
     }
     if (path === "/api/saved" && request.method === "POST") {

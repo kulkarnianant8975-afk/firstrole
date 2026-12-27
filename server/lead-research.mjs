@@ -8,7 +8,7 @@
 // Rejecting never exposes a wrong job, so any matching copy may reject; only the
 // employer's own page may publish.
 import { plain, postingDates, assess, keepFullTime, validHTTPS, experienceConflict, leadExclusion, leadTooOld, postedTooLongAgo, newJobDays, paymentDemand, levelledTitle,
-  linkedInJobUrl } from "./policy.mjs";
+  linkedInJobUrl, relativePosted, indiaDateDaysAgo } from "./policy.mjs";
 
 // The policy's experience rules hold anything unclear for a person ("6 months
 // training", "internship experience mandatory"). The agent rejects on its own only
@@ -177,18 +177,35 @@ export const squash = (text) => String(text).toLowerCase().replace(/&amp;/g, "&"
 // Reads an employer page a second time and builds the official job. Structured
 // data must be identical; AI-read text must still be on the page.
 // jobUrl names the vacancy when one page lists several ("careers#python-developer");
-// it is still read at page.url.
-export async function officialJob(page, posting, company, env, discoveryUrl, jobUrl = page.url) {
-  const again = await readPage(page.url, env);
+// it is still read at page.url. rereads (a Map) keeps the second read of a page for
+// the caller's whole run: a page listing 500 vacancies is read twice, not 501 times.
+export async function officialJob(page, posting, company, env, discoveryUrl, jobUrl = page.url, rereads = null) {
+  let second = rereads?.get(page.url);
+  if (!second) {
+    second = readPage(page.url, env);
+    // A failed read is kept too, so it is not tried again for every vacancy on the page.
+    second.catch(() => {});
+    rereads?.set(page.url, second);
+  }
+  const again = await second;
+  const text = plain(again.html);
+  // Structured data: the same posting, whole, must be on the page again (a list
+  // can give one title in several cities, so the title alone does not pick it).
+  const same = JSON.stringify(posting);
   const verified = posting.readBy === "ai"
-    ? squash(plain(again.html)).includes(squash(posting.description.slice(0, 600)))
-    : JSON.stringify(jobObjects(again.html).find((item) => item.title === posting.title)) === JSON.stringify(posting);
+    ? squash(text).includes(squash(posting.description.slice(0, 600)))
+    : jobObjects(again.html).some((item) => JSON.stringify(item) === same);
   let job = await officialHTMLJob({ company, careerUrl: new URL(page.url).origin + "/" }, jobUrl, posting, verified);
   // The AI copies the description, not the page's "Date opened" line: take the
   // posted date from the page when it gives exactly one.
   if (!job.postedDate) {
-    const page = postingDates(plain(again.html));
-    if (page.postedDate && !page.dateConflict) job = { ...job, postedDate: page.postedDate, postedDateFrom: "page" };
+    const dates = postingDates(text);
+    if (dates.postedDate && !dates.dateConflict) job = { ...job, postedDate: dates.postedDate, postedDateFrom: "page" };
+    // A page for this one vacancy that says only "Posted 3 weeks ago" gives its age.
+    // A list page gives each vacancy's age in the vacancy's own text instead.
+    const ago = !dates.postedDate && !dates.dateConflict && jobUrl.split("#")[0] === page.url.split("#")[0] && !jobUrl.includes("#")
+      ? relativePosted(text) : null;
+    if (ago && !ago.conflict) job = { ...job, postedDate: indiaDateDaysAgo(ago.days), postedDateFrom: "relative" };
   }
   return { ...job, provider: "official-page", discoveryUrl, sourcePosting: posting,
     ...(posting.readBy === "ai" ? { readBy: "ai" } : {}) };

@@ -23,7 +23,7 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
 | Hiring-system readers | Read a company's whole vacancy list as data, with no browser and no AI | `server/hiring-systems.mjs` (Keka), `server/providers.mjs` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) |
 | Page reader | Reads ordinary careers pages; uses the AI reader, within its daily limit, when a page has no structured data | `server/company-finder.mjs` |
 | Rules | The fixed rules every job must pass; nothing overrides them | `server/policy.mjs` (`assess`) |
-| Research agent | Claude, four runs a day: judges held jobs, works entry-level LinkedIn leads, finds new companies | `agent/`, `server/agent-tools.mjs` |
+| Research agent | Claude, four runs a day: confirms newly found companies, judges held jobs, works entry-level LinkedIn leads, finds new companies | `agent/`, `server/agent-tools.mjs` |
 | Health email | One email a day: what ran, what was found, what needs attention | `scripts/health-report.mjs` |
 
 ## Where companies come from
@@ -39,6 +39,12 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
 3. **The research agent**, which adds every employer it comes across.
 4. **Company websites** that link to their hiring system.
 5. **Paid web search**, when it has credit. The engine does not depend on it.
+
+A company that a program found by itself (routes 1, 2 and 5) is read and judged
+like any other, but nothing from it is shown until it has been confirmed once as
+an employer (see "What keeps the list trustworthy"). A company on the owner's
+sheet, one the research agent added, and one that holds its own account on a
+hiring system need no confirmation.
 
 ## One hourly cycle (`scripts/daily-search.mjs --worker`)
 
@@ -59,14 +65,31 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
 
 - **Employer's own page only.** A job is published from the employer's domain or
   its account on a hiring system, never from a job board, blog or staffing firm.
-- **Job boards cannot pose as employers.** Three separate checks: a list of known
-  sites, a rule on domain names (`freshersvoice`, `jobfound`), and a structural
-  check (a site whose postings name two or more other organisations).
+- **Job boards cannot pose as employers.** Four separate checks: a list of known
+  sites; a rule on domain names (`freshersvoice`, `jobfound`); a structural check
+  (a site whose postings name two or more other organisations); and what the
+  site's own pages say (`jobSiteSigns`: it invites employers to post jobs, has a
+  directory of companies, has pages of jobs by city or role, or describes itself
+  as a job site; any two of these). A site dropped by any check never returns,
+  and every job read from it is removed in the same cycle.
+- **A new company is confirmed once before anything from it is shown.** The
+  checks above cannot catch every job site, so a company found by a program is
+  not trusted on the rules alone. Its jobs are read and judged, and held with the
+  reason "New company". The research agent gets the company in its brief
+  (`companies_to_confirm`), opens the site and answers with `confirm_employer`:
+  yes publishes the waiting jobs after a fresh read, no drops the site. A member
+  of staff approving one of its jobs in the admin confirms the company too. From
+  then on its jobs publish by themselves. The daily email counts the companies
+  waiting and warns when one has waited more than 36 hours.
 - **The hiring system's own fields decide first.** An experience field of
   `1-3 Years` rejects; `0-3 Years` is held; `0-1` and `0-2` pass; a posting day
   more than 30 days ago is held.
 - **Thirty days, always.** A job with no posting date is shown for 30 days from
-  the day it was first found. That day survives every re-read (`carryOver`).
+  the day it was first found. That day survives every re-read (`carryOver`). A
+  page that gives the age only in words ("Posted 1mo ago") is read as a date
+  (`relativePosted`; a month counts as more than 30 days), and such a job also
+  counts from the day it was first found, because a page can go on saying
+  "2 days ago".
 - **One entry per job.** The same vacancy reached by two addresses is shown once.
 - **Closed means gone.** A vacancy taken off a Keka list leaves in the next read.
 
@@ -80,6 +103,9 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
   untouched, and the health email names the problem.
 - **Self-restart.** A cycle that hangs for 100 minutes ends the worker; the engine
   starts it again. The website stays up.
+- **One company cannot take the cycle.** A page that lists hundreds of vacancies
+  is read twice in a run (the read and its check), not once more for every
+  vacancy; vacancies it places in another country are noted and not stored.
 - **Daily numbers.** The health email reports how many of the 24 cycles ran, how
   many companies were read, where new jobs came from, and how many companies are
   waiting for their check.

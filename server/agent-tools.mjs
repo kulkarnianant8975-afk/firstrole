@@ -3,14 +3,16 @@
 // address and the passages it copied. 1St-Role then reads the page twice on its
 // own, checks that every passage and date is really there, and applies the same
 // fixed rules as for every other job. The agent decides; the rules still gate.
-import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible,
+import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible, carryOver,
   TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace, recruiterCompany } from "./policy.mjs";
 import { officialJob, recheckOfficialPage, squash, isEmployerPage } from "./lead-research.mjs";
 import { jobObjects, embeddedJobText, zohoJobs } from "./lead-intake.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch, searchUsage } from "./search-budget.mjs";
-import { addCompany, absorbLeads, markAgentRead } from "./company-finder.mjs";
+import { addCompany, absorbLeads, markAgentRead, jobSiteSigns, companyOfPage, employerConfirmed, confirmEmployer, dropCompany,
+  companiesToConfirm } from "./company-finder.mjs";
+import { dropBoardJobs } from "./job-quality.mjs";
 import { tenantOf } from "./hiring-systems.mjs";
 import { inspectATSRequisition } from "./providers.mjs";
 
@@ -125,6 +127,11 @@ export async function getBrief(db, env, now = Date.now()) {
       validHTTPS(job.companyApplyUrl) && now - (job.staffCheckedAt || 0) > 2 * DAY)
       .map((job) => ({ ...brief(job), url: job.companyApplyUrl })),
     held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
+    // Sites a program found (from a name in a job alert, a search or a blog link).
+    // Their jobs pass every rule but stay hidden until the site is confirmed, once,
+    // as the employer's own.
+    companies_to_confirm: (await companiesToConfirm(db, now)).slice(0, 30)
+      .map(({ waitingSince, ...company }) => company),
     held_reasons: reasons,
     companies_waiting: watched.length,
     watched_companies_with_openings: watched.slice(0, 150).map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
@@ -175,6 +182,9 @@ export async function submitJob(db, env, input, now = Date.now()) {
   } catch (error) {
     fail(error instanceof BlockedError ? "The site refuses automated reading, so 1St-Role cannot verify it." : "1St-Role could not open the page: " + error.message);
   }
+  const signs = jobSiteSigns(page.html, page.url);
+  if (signs.length >= 2)
+    fail(`This page is on a job site, not an employer's own site (${signs.join("; ")}). Find the job on the website of the company that is hiring.`);
   // Jobs some hiring systems keep as data (Zoho Recruit) count as page text.
   const pageText = plain(page.html) + " " + embeddedJobText(page.html);
   if (!onPage(pageText, excerpt.slice(0, 600)))
@@ -218,8 +228,56 @@ export async function submitJob(db, env, input, now = Date.now()) {
   if (job.status !== "rejected") await absorbLeads(db, job);
   if (validHTTPS(careersUrl) && companyLink(careersUrl))
     await addCompany(db, { name: company, website: careersUrl, careersUrl, source: "agent" });
+  // The agent read this employer's page and its job went live: that vouches for a
+  // company a program had found.
+  if (visible(job, now)) {
+    const watched = await companyOfPage(db, url);
+    if (watched && !employerConfirmed(watched)) await confirmEmployer(db, watched.id, AGENT, now);
+  }
   return { outcome: outcomeOf(job), reason: job.reason, job_id: job.id, track: job.track || null,
     posted: job.postedDate || null };
+}
+
+// The agent looked at a company a program found and says whether the site is the
+// employer's own. Yes: its waiting jobs are read again now and shown if every rule
+// still passes. No: the site leaves the watched list and its jobs are removed.
+export async function confirmEmployerSite(db, env, input, now = Date.now()) {
+  const reason = text(input.reason, 500);
+  if (typeof input.employer !== "boolean") fail("employer must be true or false.");
+  if (reason.length < 10) fail("Say what you saw on the site, in one sentence.");
+  const company = await db.prepare("SELECT id,name,website,source,status,payload FROM companies WHERE id=?")
+    .bind(text(input.company_id, 200)).first();
+  if (!company) fail("No company with that company_id.");
+  if (!input.employer) {
+    await dropCompany(db, company.id, "The research agent found this is not an employer's own site: " + reason, now);
+    return { outcome: "dropped", company: company.name, jobs_removed: await dropBoardJobs(db, now) };
+  }
+  if (company.status === "not-employer") fail("This site was already found not to be an employer.");
+  await confirmEmployer(db, company.id, AGENT, now);
+  const rows = (await db.prepare(`SELECT id,status,payload FROM jobs WHERE status='review'
+    AND json_extract(payload,'$.companyId')=? AND json_extract(payload,'$.employerUnconfirmed')=1 LIMIT 20`).bind(company.id).all()).results;
+  const jobs = [];
+  for (const row of rows) {
+    const { employerUnconfirmed, ...old } = decode(row);
+    const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters"].includes(old.provider) && old.board && old.requisitionId;
+    let job;
+    try {
+      job = onBoard ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
+        : old.provider === "official-page" ? await recheckOfficialPage(old, env) : null;
+    } catch (error) {
+      jobs.push({ job_id: old.id, title: old.title, outcome: "held", reason: "1St-Role could not re-read it: " + error.message });
+      continue;
+    }
+    // Other kinds of job are read again by the next hourly run.
+    if (!job) continue;
+    job = decide(carryOver(old, keepFullTime(old, { ...job, research: old.research, foundBy: old.foundBy })));
+    const saved = await db.prepare("UPDATE jobs SET status=?,checked_at=?,payload=? WHERE id=? AND payload=?")
+      .bind(job.status, job.checkedAt, JSON.stringify(job), row.id, row.payload).run();
+    // Changed meanwhile by the hourly run: that run judges it with the company confirmed.
+    jobs.push(saved.meta.changes ? { job_id: row.id, title: job.title, outcome: outcomeOf(job), reason: job.reason }
+      : { job_id: row.id, title: job.title, outcome: "held", reason: "It is being re-read by the hourly run." });
+  }
+  return { outcome: "confirmed", company: company.name, jobs };
 }
 
 // A page as 1St-Role reads it: the same text that submit_job checks passages
@@ -418,6 +476,10 @@ export async function publishLinkedInJob(db, env, input, now = Date.now()) {
   } catch (error) {
     fail(error instanceof BlockedError ? "The site refuses automated reading, so 1St-Role cannot check the company." : "Could not open the website: " + error.message);
   }
+  // A job site that posts on LinkedIn under its own name is not the employer.
+  const siteSigns = jobSiteSigns(page.html, page.url);
+  if (siteSigns.length >= 2)
+    fail(`That website is a job site, not an employer (${siteSigns.join("; ")}). Close this lead with report_lead (not_a_real_vacancy).`);
   const pageText = plain(page.html);
   const named = isEmployerPage(page.url, old.company) || squash(pageText).includes(squash(old.company || "-"));
   if (!named) fail(`The website does not name ${old.company}. Give the company's own website.`);

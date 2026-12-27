@@ -9,7 +9,7 @@ export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$HOME/.claude-oauth-token")"
 export FIRSTROLE_MCP_TOKEN="$(cat "$HOME/.firstrole-mcp-token")"
 mkdir -p "$HOME/runs"
 log="$HOME/runs/$(date +%Y-%m-%d-%H%M).log"
-TOOLS="WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__add_companies,mcp__firstrole__report_lead,mcp__firstrole__publish_linkedin_job"
+TOOLS="WebSearch,WebFetch,mcp__firstrole__get_brief,mcp__firstrole__read_page,mcp__firstrole__submit_job,mcp__firstrole__list_jobs,mcp__firstrole__remove_job,mcp__firstrole__confirm_full_time,mcp__firstrole__confirm_employer,mcp__firstrole__add_companies,mcp__firstrole__report_lead,mcp__firstrole__publish_linkedin_job"
 # Work still waiting (leads, plus watched companies not opened today), asked of
 # 1St-Role over 127.0.0.1.
 work_waiting() {
@@ -22,7 +22,7 @@ req = urllib.request.Request("http://127.0.0.1:8790/mcp", data=body, headers={
 try:
     result = json.load(urllib.request.urlopen(req, timeout=60))["result"]
     brief = json.loads(result["content"][0]["text"])
-    print(int(brief.get("leads_waiting", 0)) + int(brief.get("companies_waiting", 0)))
+    print(int(brief.get("leads_waiting", 0)) + int(brief.get("companies_waiting", 0)) + len(brief.get("companies_to_confirm", [])))
 except Exception:
     print(0)
 PY

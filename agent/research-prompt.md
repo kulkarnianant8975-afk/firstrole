@@ -54,6 +54,23 @@ Steps
    (CTC/salary, "join our team", walk-in for a permanent role) is full-time.
    Give the evidence as the reason.
 
+3b. companies_to_confirm: sites 1St-Role found by itself (from a company name in
+   a job alert, a web search or a blog link). Their jobs pass every rule but stay
+   hidden from students until you check the site once. For each: read_page its
+   website (and its careers_url or one of the listed job urls when the home page
+   does not settle it), then call confirm_employer with what you saw.
+   employer true only when it is the website of the company that itself hires
+   for these jobs: it describes its own products or services, and the jobs are
+   in its own team.
+   employer false when the site lists jobs of other companies (a job board or
+   aggregator, whatever it is called: look for a companies directory, "post a
+   job", "employer login", "jobs in <city>" pages, or words such as "we collect
+   jobs from career pages"), is a staffing, recruitment or placement firm hiring
+   for clients, sells training or courses with a job promise, or sends
+   applicants to another job site to apply.
+   When you cannot tell, leave it for the next run. Never confirm on a guess: a
+   wrong yes puts a job board's listings in front of students.
+
 4. LEADS: THIS IS YOUR MAIN JOB. leads_to_find_on_company_sites lists up to 100
    jobs that arrived from job alerts (mostly LinkedIn) and are waiting; leads_waiting
    says how many there are in all. Work through them in order. For each lead:

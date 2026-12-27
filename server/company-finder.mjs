@@ -7,7 +7,7 @@
 // come across, and from company names in job alerts.
 import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks, recruiterCompany,
   MAX_POSTED_DAYS, carryOver, judged } from "./policy.mjs";
-import { jobObjects } from "./lead-intake.mjs";
+import { jobObjects, postedOnlyAbroad } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
@@ -103,6 +103,146 @@ export function notAnEmployerSite(url) {
 
 export function looksLikeEmployer(name, website) {
   return !notAnEmployerSite(website) && !listingTitle.test(name) && !recruiterCompany.test(name || "");
+}
+
+// A job site can carry any name (mailermen.com lists 200 jobs from 80 companies),
+// so its own pages are asked. Each of these is a sign:
+//   - it invites employers to post jobs or sign in;
+//   - it has a directory of companies (/companies/<name>, three or more);
+//   - it has pages of jobs by city or role (/jobs-in-pune, /react-developer-jobs, three or more);
+//   - its title or opening words say it gathers jobs from many companies.
+// One sign proves nothing (a payroll product has an employer login, a large
+// employer has jobs-by-city pages). Two different signs make a job site.
+const postJobLink = /\/(?:employers?|recruiters?)\/(?:log-?in|sign-?up|sign-?in|register)\b|\/post-?(?:a-)?jobs?\b|\/for-employers\b/i;
+const postJobWords = /\bpost (?:a |your )?(?:job|vacancy)\b|\b(?:employer|recruiter)s? (?:log ?in|sign ?up|sign ?in|registration|zone)\b|\bfor (?:employers|recruiters)\b/i;
+const jobSiteWords =
+  /\bjob (?:board|portal|aggregator|search engine)\b|\bwe (?:crawl|aggregate)\b[^.]{0,100}\b(?:career pages?|jobs|vacancies)\b|\bjobs? (?:from|at|across) (?:\d[\d,]*\+?|top|leading|hundreds of|thousands of) (?:companies|employers|startups)\b|\b\d[\d,]*\+?\s+(?:open\s+)?jobs\b[^.]{0,60}\b\d[\d,]*\+?\s+companies\b/i;
+export function jobSiteSigns(html, url) {
+  const source = String(html || "");
+  let origin;
+  try { origin = new URL(url).origin; } catch { return []; }
+  if (hiringSystemHost.test(new URL(url).hostname)) return [];
+  const paths = new Set(), labels = [];
+  for (const match of source.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    let link;
+    try { link = new URL(match[1].replace(/&amp;/g, "&"), url); } catch { continue; }
+    if (link.origin !== origin) continue;
+    paths.add(link.pathname.toLowerCase());
+    labels.push(plain(match[2]).slice(0, 60));
+  }
+  const list = [...paths];
+  const count = (shape) => list.filter((path) => shape.test(path)).length;
+  const signs = [];
+  if (list.some((path) => postJobLink.test(path)) || labels.some((label) => postJobWords.test(label)))
+    signs.push("it invites employers to post jobs");
+  if (count(/^\/(?:companies|employers)\/(?!log-?in|sign-?up|sign-?in|register)[a-z0-9][a-z0-9-]{1,80}\/?$/) >= 3)
+    signs.push("it has a directory of companies");
+  if (count(/^\/(?:[a-z0-9-]+\/)?(?:jobs-in-[a-z-]+|[a-z0-9-]+-jobs(?:-in-[a-z-]+)?)\/?$/) >= 3)
+    signs.push("it has pages of jobs by city or role");
+  const head = plain((source.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "") + " " +
+    Array.from(source.matchAll(/<meta\b[^>]*>/gi), ([tag]) =>
+      /(?:name|property)\s*=\s*["'](?:description|og:description|og:title)["']/i.test(tag) ? tag.match(/content\s*=\s*["']([^"']*)["']/i)?.[1] || "" : "").join(" "));
+  if (jobSiteWords.test(head) || jobSiteWords.test(plain(source).slice(0, 4000))) signs.push("it describes itself as a job site");
+  return signs;
+}
+export const isJobSite = (html, url) => jobSiteSigns(html, url).length >= 2;
+
+// Whether a watched company is known to be an employer. A company on the owner's
+// list, one the research agent or staff added, and one holding its own account on
+// a hiring system are. One a program found (from a name in a job alert, a web
+// search or a blog link) is not, until the agent or a member of staff confirms it
+// once: until then its jobs are read and judged, and held.
+const VOUCHED_SOURCES = new Set(["sheet", "agent", "sitemap", "staff"]);
+export function employerConfirmed(company, saved = null) {
+  const payload = saved || JSON.parse(company.payload || "{}");
+  if (payload.confirmed || VOUCHED_SOURCES.has(company.source)) return true;
+  return Boolean(tenantOf(company.careers_url || "") || tenantOf(company.website) ||
+    boardOf(company.careers_url || "") || boardOf(company.website));
+}
+
+// The agent or staff vouch for a company: it is read afresh in the next run, so
+// the jobs held for it are judged again and shown.
+export async function confirmEmployer(db, id, by, now = Date.now()) {
+  const row = await db.prepare("SELECT id,status,payload FROM companies WHERE id=?").bind(id).first();
+  if (!row || ["not-employer", "duplicate"].includes(row.status)) return false;
+  const { pageHash, ...rest } = JSON.parse(row.payload || "{}");
+  if (rest.confirmed) return false;
+  await db.prepare("UPDATE companies SET next_check_at=0, payload=? WHERE id=?")
+    .bind(JSON.stringify({ ...rest, confirmed: { by, at: now } }), id).run();
+  return true;
+}
+
+// The watched company a page belongs to: its own site, or its account on a hiring system.
+export async function companyOfPage(db, url) {
+  if (!validHTTPS(url)) return null;
+  const page = new URL(url);
+  const tenant = tenantOf(url), board = boardOf(url);
+  const rows = (await db.prepare("SELECT id,name,website,careers_url,source,status,payload FROM companies WHERE status NOT IN ('duplicate')").all()).results;
+  const base = (value) => String(value || "").replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  return rows.find((row) => {
+    if (tenant) return [row.careers_url, row.website].some((own) => { const t = tenantOf(own || ""); return t && t.system === tenant.system && t.tenant === tenant.tenant; });
+    if (board) return [row.careers_url, row.website].some((own) => base(own) === base(board));
+    if (!validHTTPS(row.website) || hiringSystemHost.test(new URL(row.website).hostname)) return false;
+    return siteOf(new URL(row.website).hostname) === siteOf(page.hostname);
+  }) || null;
+}
+
+// Marks a job read outside the company check (a blog's employer link) with its
+// company and with whether that company is confirmed. A page with no watched
+// company behind it is held too: nothing vouches for it.
+export async function withEmployerCheck(db, job, pageUrl) {
+  const company = await companyOfPage(db, pageUrl);
+  const { employerUnconfirmed, ...rest } = job;
+  if (company && employerConfirmed(company)) return { ...rest, companyId: company.id };
+  return { ...rest, ...(company ? { companyId: company.id } : {}), employerUnconfirmed: true };
+}
+
+// Companies whose jobs pass every rule and wait only for someone to confirm the
+// site is the employer's own, with those jobs. The research agent's brief and the
+// daily email both use this list.
+export async function companiesToConfirm(db, now = Date.now()) {
+  const rows = (await db.prepare(`SELECT id,checked_at,payload FROM jobs WHERE status='review'
+    AND json_extract(payload,'$.employerUnconfirmed')=1 ORDER BY checked_at DESC LIMIT 2000`).all()).results;
+  const byCompany = new Map();
+  for (const row of rows) {
+    const { employerUnconfirmed, ...job } = JSON.parse(row.payload);
+    if (!job.companyId) continue;
+    // Evidence age is ignored: confirming re-reads the page.
+    const current = { ...job, checkedAt: now };
+    if (!assess(current, now).eligibleForApproval && !assess({ ...current, independentCheck: true }, now).eligibleForApproval) continue;
+    if (!byCompany.has(job.companyId)) byCompany.set(job.companyId, []);
+    byCompany.get(job.companyId).push({ job_id: row.id, title: job.title, url: job.officialUrl, heldSince: job.firstFoundAt || row.checked_at });
+  }
+  const list = [];
+  for (const [id, jobs] of byCompany) {
+    const company = await db.prepare("SELECT id,name,website,careers_url,source,status,payload FROM companies WHERE id=?").bind(id).first();
+    if (!company || ["not-employer", "duplicate"].includes(company.status) || employerConfirmed(company)) continue;
+    list.push({ company_id: id, company: company.name, website: company.website, careers_url: company.careers_url || null,
+      found_from: company.source, waitingSince: Math.min(...jobs.map((job) => job.heldSince)),
+      jobs: jobs.slice(0, 5).map(({ job_id, title, url }) => ({ job_id, title, url })) });
+  }
+  return list.sort((a, b) => a.waitingSince - b.waitingSince);
+}
+
+// Pages of sites found not to be employers (by their own words, by the agent or
+// by staff), whatever the site is called. Addresses shared by many companies
+// (jobs.lever.co and the like) are never matched whole.
+export async function droppedSitePages(db) {
+  const rows = (await db.prepare("SELECT website, careers_url FROM companies WHERE status='not-employer'").all()).results;
+  const hosts = new Set();
+  for (const url of rows.flatMap((row) => [row.website, row.careers_url]).filter(validHTTPS)) {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    if (!pathBoardHost.test(host)) hosts.add(host);
+  }
+  return (url) => validHTTPS(url) && hosts.has(new URL(url).hostname.toLowerCase().replace(/^www\./, ""));
+}
+
+// A site that turned out not to be an employer leaves the list for good.
+export async function dropCompany(db, id, note, now = Date.now()) {
+  const done = await db.prepare(`UPDATE companies SET status='not-employer', next_check_at=?,
+    payload=json_set(payload,'$.note',?) WHERE id=? AND status<>'not-employer'`)
+    .bind(now + 3650 * DAY, String(note).slice(0, 300), id).run();
+  return Boolean(done.meta.changes);
 }
 
 // Hiring systems that keep every company under one address, by path:
@@ -464,10 +604,11 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
     for (const address of website || account ? [] : guessAddresses(entry.name)) {
       try {
         const page = await readPublicPage(address, env, { render: "never" });
-        if (homePageMatches(page.html, entry.name)) {
-          website = new URL(page.url).origin + "/";
-          break;
-        }
+        if (!homePageMatches(page.html, entry.name)) continue;
+        // The name belongs to a job site (its own pages say so): nothing to watch.
+        if (isJobSite(page.html, page.url)) break;
+        website = new URL(page.url).origin + "/";
+        break;
       } catch {
         /* No site at this address, or it refuses automated reading. */
       }
@@ -555,7 +696,7 @@ async function readKeka(company, tenant, saved, env, now) {
 // Reads one company's careers page and the job pages it links to. Returns the
 // in-track postings found, each with the page it came from, and the other
 // vacancies seen.
-async function readCareers(company, env, spend, now) {
+async function readCareers(company, env, spend, now, { force = false } = {}) {
   const saved = JSON.parse(company.payload || "{}");
   if (saved.sitemap) {
     const read = await sitemapPostings(saved.sitemap, { seen: saved.seen,
@@ -607,6 +748,11 @@ async function readCareers(company, env, spend, now) {
     }
   }
   const name = poorName(company.name) ? siteName((home || careers).html, (home || careers).url) : company.name;
+  // A site whose own pages say it lists other employers' jobs is not an employer.
+  const signs = [home, careers].filter(Boolean).map((page) => jobSiteSigns(page.html, page.url)).find((found) => found.length >= 2);
+  if (signs)
+    return { status: "not-employer", careersUrl: careers.url, postings: [], name, nextCheckIn: 3650 * DAY,
+      note: `This is a job site, not an employer: ${signs.join("; ")}.` };
   // A job board linked from the company's own careers page is theirs, and its
   // public feed gives complete, structured jobs at no cost.
   const ats = detectATS(careers.html, careers.url);
@@ -620,16 +766,20 @@ async function readCareers(company, env, spend, now) {
   const linkedinLink = linkedinApplyLinks(careers.html, careers.url)[0];
   const linkedin = linkedinLink ? { link: linkedinLink, page: careers.url } : null;
   const pageHash = await digest(`${READER_VERSION}\n${text}`);
-  if (saved.pageHash === pageHash && saved.complete)
+  // force: the company was confirmed while jobs of an unchanged page were held for it.
+  if (saved.pageHash === pageHash && saved.complete && !force)
     return { unchanged: true, careersUrl: careers.url, name, linkedin };
 
   const state = { waiting: null };
-  const found = [], others = [];
+  const found = [], others = [], abroad = [];
   let more = false, goodBefore = false;
   const take = (posting, page, url) => {
     // A careers link that ends on a job portal is not the employer's own page.
     if (typeof posting?.title !== "string" || notAnEmployerSite(page.url)) return;
-    if (roleFor(posting.title, plain(posting.description || ""))) found.push({ posting, page, url });
+    // A vacancy the page places in another country is left out here. A list that
+    // gives one title in many countries would otherwise overwrite its India entry.
+    if (plainlyAbroad(posting)) abroad.push({ url, title: posting.title });
+    else if (roleFor(posting.title, plain(posting.description || ""))) found.push({ posting, page, url });
     else others.push({ url, title: posting.title });
   };
   // Several vacancies on one page each get their own address on that page.
@@ -671,8 +821,9 @@ async function readCareers(company, env, spend, now) {
   // Vacancies found on earlier checks still count while their pages are known.
   const status = found.length || goodBefore ? "ok" : state.waiting ? "waiting" : "no-jobs";
   const seen = others.length ? ` Other vacancies seen: ${others.slice(0, 5).map((item) => item.title).join(", ")}.` : "";
+  const away = abroad.length ? ` ${abroad.length} outside India ${abroad.length === 1 ? "was" : "were"} left out.` : "";
   return {
-    status, careersUrl: careers.url, postings: found, others, name,
+    status, careersUrl: careers.url, postings: found, others, abroad, name,
     // India places on the page fill in a missing job location.
     places: placesOnPage(text + " " + (home ? plain(home.html) : "")),
     keep: { pageHash, complete: !state.waiting && !more, ...(linkedin ? { linkedin } : {}) },
@@ -680,9 +831,18 @@ async function readCareers(company, env, spend, now) {
     note: state.waiting === "limit"
       ? "Today's AI reading limit was reached before this page was read. It is read again tomorrow."
       : state.waiting === "busy" ? "The AI could not read the page just now. It is tried again next hour."
-      : `${found.length} ${found.length === 1 ? "vacancy" : "vacancies"} in our tracks.${seen}` +
+      : `${found.length} ${found.length === 1 ? "vacancy" : "vacancies"} in our tracks.${away}${seen}` +
         (linkedin ? " The page sends applicants to LinkedIn." : ""),
   };
+}
+
+// True when the page itself places the job in another country: its structured
+// data gives only other countries, or every place it names in words is abroad.
+// A job with no place, or just "Remote", is not judged here.
+function plainlyAbroad(posting) {
+  if (postedOnlyAbroad(posting)) return true;
+  const places = [posting.jobLocation].flat().map((place) => place?.address).filter(Boolean);
+  return places.length > 0 && places.every((address) => typeof address === "string" && foreignPlace.test(address) && !indiaPlace.test(address));
 }
 
 // Leads for the same job at the same company (from alerts or searches) are
@@ -757,7 +917,10 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     ORDER BY next_check_at ASC LIMIT ?`).bind(now, kekaAddress, limit).all()).results;
   const due = [...onSystems, ...ordinary];
   const counts = { dropped, merged, checked: 0, unchanged: 0, jobs: 0, published: 0, held: 0, blocked: 0, aiReads: 0, waiting: 0,
-    errors: 0, pagesRead: 0, old: 0, leadsAbsorbed: 0, heldNotStored: 0, deferred: 0, onSystems: 0, closed: 0 };
+    errors: 0, pagesRead: 0, old: 0, leadsAbsorbed: 0, heldNotStored: 0, deferred: 0, onSystems: 0, closed: 0, toConfirm: 0 };
+  // Companies with jobs held until the company is confirmed as an employer.
+  const heldForCompany = new Set((await db.prepare(`SELECT DISTINCT json_extract(payload,'$.companyId') AS id FROM jobs
+    WHERE status='review' AND json_extract(payload,'$.employerUnconfirmed')=1`).all()).results.map((row) => row.id));
   const spend = async (kind, query) => {
     const ticket = await spendSearch(db, env, kind, query, { now });
     if (ticket.ok) counts.aiReads++;
@@ -769,9 +932,19 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       break;
     }
     const saved = JSON.parse(company.payload || "{}");
+    const confirmed = employerConfirmed(company, saved);
+    // The second read of a page is shared by every vacancy on it.
+    const rereads = new Map();
+    // A job from a company not yet confirmed as an employer is held, whatever else passes.
+    const gate = (job) => {
+      const { employerUnconfirmed, ...rest } = job;
+      return { ...rest, companyId: company.id, ...(confirmed ? {} : { employerUnconfirmed: true }) };
+    };
+    const open = ({ employerUnconfirmed, ...rest }) => rest;
+    let waitingJobs = 0;
     let result;
     try {
-      result = await readCareers(company, env, spend, now);
+      result = await readCareers(company, env, spend, now, { force: confirmed && heldForCompany.has(company.id) });
     } catch (error) {
       // A hiring system asking us to slow down says nothing about the company: it
       // keeps its status and is read again in an hour.
@@ -783,6 +956,7 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       result = { status: error instanceof BlockedError ? "blocked" : "error", postings: [], note: error.message };
     }
     counts.checked++;
+    if (result.status === "not-employer") counts.dropped++;
     if (result.keep?.structured) counts.onSystems++;
     const pageName = result.name || company.name;
     // When the website gives no usable name, the employer its own postings name is better.
@@ -794,7 +968,7 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       counts.unchanged++;
       const { linkedin: _, ...rest } = saved;
       await db.prepare(`UPDATE companies SET name=?,checked_at=?,next_check_at=?,
-        payload=json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')) WHERE id=?`)
+        payload=json_set(json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')),'$.confirmed',json_extract(payload,'$.confirmed')) WHERE id=?`)
         .bind(name, Date.now(), now + (RECHECK[company.status] || DAY),
           JSON.stringify({ ...rest, ...(result.linkedin ? { linkedin: result.linkedin } : {}), unchangedSince: saved.unchangedSince || now }),
           company.id).run();
@@ -815,6 +989,9 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     const outcome = (job) => job.status === "verified" ? ["Published for students", "good"]
       : job.status === "rejected" ? [`Not shown: ${job.reason}`, "bad"] : [`Held for staff: ${job.reason}`, "warn"];
     for (const other of result.others || []) mark(other.url, other, "Not one of our tracks", "muted");
+    // Vacancies abroad are counted; a few are listed so staff can see what was left out.
+    counts.blocked += (result.abroad || []).length;
+    for (const other of (result.abroad || []).slice(0, 5)) mark(other.url, other, "Not shown: the job is outside India", "bad");
     // Jobs from a hiring system's list. Keka gives the exact day each vacancy was
     // published, so anything inside the 30 days students are shown counts; the
     // other systems keep the short window for new jobs.
@@ -843,15 +1020,16 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
         ["title", "description", "location", "employment"].every((field) => before[field] === listed[field]);
       if (sameText) Object.assign(listed, { independentCheck: true, hash: before.hash });
       // Judged now, not against the time this run started (which can be many minutes ago).
-      let job = judged(keepFullTime(before, carryOver(before, { ...listed, foundBy: before?.foundBy || "company-finder",
-        origin: before?.origin || `system:${listed.provider}` }, now)));
+      let job = judged(gate(keepFullTime(before, carryOver(before, { ...listed, foundBy: before?.foundBy || "company-finder",
+        origin: before?.origin || `system:${listed.provider}` }, now))));
       if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval)
         job = judged({ ...job, staffReviewed: true, reviewedBy: before?.reviewedBy || "auto-official-policy" });
       // Stored: jobs that are or may soon be shown, and held jobs a person could
       // settle (a fresher-style title with no experience field). The rest (0–5
       // years, posted months ago) would only fill the review list.
-      const promising = job.status === "verified" || job.eligibleForApproval ||
-        assess({ ...job, independentCheck: true }).eligibleForApproval;
+      const promising = job.status === "verified" || assess(open(job)).eligibleForApproval ||
+        assess({ ...open(job), independentCheck: true }).eligibleForApproval;
+      if (job.employerUnconfirmed && promising) waitingJobs++;
       if (!existing && !promising && !(job.status === "review" && !job.experienceRange && fresherTitle.test(job.title))) {
         counts.heldNotStored++;
         mark(job.officialUrl, job, ...outcome(job));
@@ -926,22 +1104,37 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       if (posting.readBy === "ai" && result.places && (!where || /^(?:remote|hybrid|work from home|wfh)\b/i.test(where)))
         posting = { ...posting, jobLocation: { address: where ? `${where}, ${result.places}` : result.places }, locationFrom: "company page" };
       // A careers page reached from the company's own site is the employer's page.
-      let job = await officialJob(page, posting, name, env, page.url, url);
+      let job = await officialJob(page, posting, name, env, page.url, url, rereads);
       job = { ...job, careerUrl: company.website, foundBy: "company-finder",
         research: { checkedAt: Date.now(), outcome: verdict.outcome, evidenceUrl: page.url,
           evidenceText: verdict.evidenceText, note: verdict.unclear || null } };
-      if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval) {
+      if (confirmed && env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && job.eligibleForApproval) {
         job = { ...job, staffReviewed: true, reviewedBy: "auto-official-policy" };
         job = { ...job, ...assess(job) };
       }
       const existing = await db.prepare("SELECT status, payload FROM jobs WHERE id=?").bind(job.id).first();
+      // The page gave the vacancy's age only in words ("Posted 1mo ago"): the same
+      // window for new jobs applies as for a posting with a date.
+      if (!existing && job.postedDateFrom === "relative" && postedTooLongAgo(job, env, now)) {
+        counts.old++;
+        mark(url, { ...posting, postedDate: job.postedDate }, old({ postedDate: job.postedDate }), "muted");
+        continue;
+      }
       // A staff full-time confirmation stays while the evidence is the same.
       if (existing && existing.status !== "verified") {
         const kept = keepFullTime(JSON.parse(existing.payload), job);
         if (kept.fullTimeConfirmed) job = { ...kept, ...assess(kept) };
       }
       // Pages without a posted date count their 30 days from the first time the job was found.
-      job = judged(carryOver(existing ? JSON.parse(existing.payload) : null, { ...job, origin: "company-page" }, now));
+      job = judged(gate(carryOver(existing ? JSON.parse(existing.payload) : null, { ...job, origin: "company-page" }, now)));
+      // A list entry with no description at all cannot be judged or settled by a
+      // person: it is noted, not stored.
+      if (!existing && !plain(job.description)) {
+        counts.heldNotStored++;
+        mark(url, posting, "Held, not stored: the page gives no description for this vacancy", "warn");
+        continue;
+      }
+      if (job.employerUnconfirmed && assess(open(job)).eligibleForApproval) waitingJobs++;
       jobs++;
       // A job already live keeps its record; the daily recheck looks after it.
       if (existing?.status === "verified") {
@@ -955,9 +1148,11 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       await recordSource(db, job.id, job.officialUrl, "official");
       if (job.status !== "rejected") counts.leadsAbsorbed += await absorbLeads(db, job);
       if (job.status === "verified") counts.published++;
+      else if (job.status === "rejected") counts.blocked++;
       else counts.held++;
     }
     counts.jobs += jobs;
+    if (waitingJobs) counts.toConfirm++;
     if (result.status === "error") counts.errors++;
     for (const entry of log)
       if (!entry.result) Object.assign(entry, { result: "Not one of our tracks", tone: "muted" });
@@ -966,7 +1161,7 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     const empty = result.status === "no-jobs" ? (saved.empty || 0) + 1 : 0;
     const wait = result.nextCheckIn ?? (empty >= QUIET_AFTER ? SYSTEM_RECHECK.quiet : RECHECK[result.status] ?? DAY);
     await db.prepare(`UPDATE companies SET name=?,status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,
-      payload=json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')) WHERE id=?`)
+      payload=json_set(json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')),'$.confirmed',json_extract(payload,'$.confirmed')) WHERE id=?`)
       .bind(name, result.status, result.careersUrl || null, Date.now(), now + wait,
         JSON.stringify({ ...result.keep, jobs, empty, note: result.note || null,
           ...(others.size ? { otherEmployers: [...others].slice(0, 10) } : {}),

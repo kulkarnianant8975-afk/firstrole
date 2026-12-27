@@ -4,6 +4,8 @@ import {
   digest,
   plain,
   postingDates,
+  relativePosted,
+  indiaDateDaysAgo,
   roleFor,
   indiaPlace,
   validHTTPS,
@@ -121,18 +123,31 @@ const indiaCities = /^(?:pune|mumbai|new delhi|delhi|noida|gurugram|gurgaon|beng
 const countryName = (value) => typeof value === "string" ? value : value?.name;
 const isIndia = (value) => typeof value === "string" && /^(?:IN|India)$/i.test(value.trim());
 
-export async function officialHTMLJob(company, url, job, verified, applicationConcern = null) {
+// A posting's places, and whether the job can be done from India.
+function placesOf(job) {
   const locations = [job.jobLocation].flat().map((place) => place?.address).filter(Boolean);
-  const location = locations.map((address) => typeof address === "string" ? address :
-    [address.addressLocality, address.addressRegion, countryName(address.addressCountry)].filter(Boolean).join(", "));
-  const remote = job.jobLocationType === "TELECOMMUTE";
-  const remoteIndia = remote && [job.applicantLocationRequirements].flat().some((area) =>
+  const remoteIndia = job.jobLocationType === "TELECOMMUTE" && [job.applicantLocationRequirements].flat().some((area) =>
     isIndia(countryName(area)),
   );
   const indiaEligible = remoteIndia || locations.some((address) => typeof address === "string"
     ? isIndia(address) || indiaCities.test(address.trim()) || indiaPlace.test(address)
     : isIndia(countryName(address.addressCountry)) ||
       (!countryName(address.addressCountry) && indiaPlace.test([address.addressLocality, address.addressRegion].filter(Boolean).join(" "))));
+  return { locations, remoteIndia, indiaEligible };
+}
+// True when the posting's structured data places it only in other countries: it
+// gives a country for every place and none is India. A posting with no place, or
+// a place given only as words, is not judged here.
+export function postedOnlyAbroad(job) {
+  const { locations, indiaEligible } = placesOf(job);
+  return !indiaEligible && locations.length > 0 &&
+    locations.every((address) => typeof address !== "string" && Boolean(String(countryName(address.addressCountry) || "").trim()));
+}
+
+export async function officialHTMLJob(company, url, job, verified, applicationConcern = null) {
+  const { locations, remoteIndia, indiaEligible } = placesOf(job);
+  const location = locations.map((address) => typeof address === "string" ? address :
+    [address.addressLocality, address.addressRegion, countryName(address.addressCountry)].filter(Boolean).join(", "));
   const experience = job.experienceRequirements;
   const experienceRequirements = typeof experience === "string" ? plain(experience) : "";
   const experienceMonths = experience?.monthsOfExperience;
@@ -141,6 +156,8 @@ export async function officialHTMLJob(company, url, job, verified, applicationCo
     : Number(experienceMonths) > 0 ? " Required experience: " + experienceMonths + " months." : ""));
   const dates = postingDates(text);
   const posted = typeof job.datePosted === "string" ? job.datePosted.slice(0, 10) : null;
+  // No date, but the vacancy's own text says "Posted 1mo ago": that age gives the date.
+  const ago = posted || dates.postedDate ? null : relativePosted(text);
   const closing = typeof job.validThrough === "string" ? Date.parse(job.validThrough) : NaN;
   const deadline = Number.isFinite(closing) ? job.validThrough.slice(0, 10) : dates.closingDate;
   const result = {
@@ -157,7 +174,8 @@ export async function officialHTMLJob(company, url, job, verified, applicationCo
     experienceRequirements,
     applicationConcern,
     ...dates,
-    postedDate: posted || dates.postedDate,
+    postedDate: posted || dates.postedDate || (ago ? indiaDateDaysAgo(ago.days) : null),
+    ...(ago ? { postedDateFrom: "relative" } : {}),
     closingDate: deadline,
     dateConflict: dates.dateConflict || Boolean(job.validThrough && !Number.isFinite(closing)) ||
       Boolean(deadline && dates.closingDate && deadline !== dates.closingDate),

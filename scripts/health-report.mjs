@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { visible, assess, TRACKS } from "../server/policy.mjs";
 import { adminEmails } from "../server/registrations.mjs";
 import { searchUsage } from "../server/search-budget.mjs";
+import { companiesToConfirm } from "../server/company-finder.mjs";
 
 // Once a day (after 08:00 India time) the owner gets one email: live jobs, what the
 // research agent and the free engine did in the last 24 hours, backups, and a list
@@ -62,6 +63,8 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     : job.foundBy === AGENT || job.reviewedBy === AGENT || job.origin === "agent" ? "research agent"
     : job.origin === "company-page" || job.foundBy === "company-finder" ? "company pages" : "other";
   const usage = await searchUsage(db, env, now);
+  // Companies a program found whose jobs wait for the one-time employer check.
+  const unconfirmed = await companiesToConfirm(db, now);
   let backup = null;
   if (dbPath) {
     const dir = join(dirname(dbPath), "backups");
@@ -79,6 +82,8 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     agentActivity, students: { total: students?.total || 0, fresh: students?.fresh || 0 },
     companies, engineErrors, usage, backup, engine,
     directory: { total: directory?.total || 0, keka: directory?.keka || 0, zoho: directory?.zoho || 0, due: directory?.due || 0 },
+    toConfirm: { companies: unconfirmed.length, jobs: unconfirmed.reduce((sum, company) => sum + company.jobs.length, 0),
+      overdue: unconfirmed.filter((company) => now - company.waitingSince > 36 * HOUR).length },
   };
 }
 
@@ -98,6 +103,8 @@ export function healthProblems(today, yesterday) {
     problems.push(`The free engine ran only ${today.engine.cycles} of its 24 hourly cycles in the last 24 hours.`);
   if (today.directory && today.directory.total >= 50 && today.directory.due > today.directory.total * 0.4)
     problems.push(`${today.directory.due} of ${today.directory.total} watched companies are waiting for their check: the engine is behind.`);
+  if (today.toConfirm?.overdue)
+    problems.push(`${today.toConfirm.overdue} newly found ${today.toConfirm.overdue === 1 ? "company has" : "companies have"} waited more than 36 hours for the employer check, so their jobs are still hidden. The research agent does this check at each run; a member of staff can also approve one of their jobs in the admin.`);
   for (const error of today.engineErrors.slice(0, 5)) problems.push("Engine error — " + error);
   return problems;
 }
@@ -124,6 +131,8 @@ function render(today, yesterday, problems, site) {
       `Watched companies: ${today.directory.total} (${today.directory.keka} on Keka, ${today.directory.zoho} on Zoho Recruit); ${today.directory.due} waiting for their next check.`,
       `Web search service: ${today.engine.searchDown ? "NOT working. " + today.engine.searchDown : "working, or not needed in the last cycle."}`,
     ] : []),
+    ...(today.toConfirm ? [`Newly found companies waiting for the one-time employer check: ${today.toConfirm.companies}` +
+      (today.toConfirm.companies ? ` (${today.toConfirm.jobs} of their jobs pass every rule and are hidden until the check).` : ".")] : []),
     `Research agent: ${today.agentActivity} searches and page reads in the last 24 hours.`,
     `Searches used today: lead research ${used("research")}, company finder ${used("companies")}, agent ${used("agent")}, agent pages ${used("agentPages")}.`,
     `Students: ${today.students.total} in all, ${today.students.fresh} new in the last 24 hours.`,

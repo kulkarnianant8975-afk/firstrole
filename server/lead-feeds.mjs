@@ -11,7 +11,7 @@ import { readPublicPage, BlockedError } from "./page-reader.mjs";
 import { jobObjects } from "./lead-intake.mjs";
 import { parseATSUrl, inspectATSRequisition } from "./providers.mjs";
 import { officialJob, judgePosting, isEmployerPage, aiPostings } from "./lead-research.mjs";
-import { addCompany, notAnEmployerSite } from "./company-finder.mjs";
+import { addCompany, notAnEmployerSite, isJobSite, withEmployerCheck } from "./company-finder.mjs";
 import { tenantOf, kekaOrganisation, RateLimited } from "./hiring-systems.mjs";
 import { recordSource } from "./collection.mjs";
 import { spendSearch } from "./search-budget.mjs";
@@ -76,8 +76,9 @@ async function store(db, env, job, { feed, postUrl, now }) {
   const existing = await db.prepare("SELECT status, payload FROM jobs WHERE id=?").bind(job.id).first();
   if (existing?.status === "verified") return "already-live";
   // Judged at the moment of reading, not against the time the run started.
-  let next = judged(carryOver(existing ? JSON.parse(existing.payload) : null,
-    { ...job, foundBy: "lead-feed", origin: `feed:${feed}`, discoveryUrl: job.discoveryUrl || postUrl }, now));
+  // A company this route found is confirmed once as an employer before its jobs are shown.
+  let next = judged(await withEmployerCheck(db, carryOver(existing ? JSON.parse(existing.payload) : null,
+    { ...job, foundBy: "lead-feed", origin: `feed:${feed}`, discoveryUrl: job.discoveryUrl || postUrl }, now), job.officialUrl));
   if (env.FIRSTROLE_AUTO_APPROVE_OFFICIAL === "1" && next.eligibleForApproval)
     next = judged({ ...next, staffReviewed: true, reviewedBy: "auto-official-policy" });
   await db.prepare(`INSERT INTO jobs (id,status,checked_at,payload) VALUES (?,?,?,?)
@@ -108,6 +109,8 @@ export async function followEmployerLink(db, env, url, { feed, postUrl, hint = "
     return store(db, env, { ...job, ...assess(job) }, { feed, postUrl, now });
   }
   const page = await readPublicPage(url, env);
+  // A link that ends on a job site (its own pages say so) is not an employer's page.
+  if (isJobSite(page.html, page.url)) return "not-a-job";
   let postings = jobObjects(page.html).filter((posting) => typeof posting?.title === "string");
   // No structured data: the AI reads the page, within its daily limit.
   if (!postings.length && hint) postings = await aiPostings(page, env, hint, spend);

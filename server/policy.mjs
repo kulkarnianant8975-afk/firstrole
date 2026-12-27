@@ -212,6 +212,29 @@ export function postingDates(description) {
   };
 }
 
+// "Posted 3 days ago", "Posted 1mo ago", "Reposted 2 weeks ago": how many days ago
+// the page says the job was posted, or null when it does not say. Only a line
+// about posting counts ("founded 5 years ago" does not). A month is 30 days and
+// one more, so "a month ago" is already past the 30 days a job is shown; "30+
+// days" and "over a week" count one day more than the number. A bare "3m" could
+// be minutes or months and is not read. conflict: the text gives two different ages.
+const POSTED_AGO = /\b(?:re-?posted|posted|published|listed|opened|added)\s*(?:on\s*)?[:\-–]?\s*(?:(?<more>over|more than)\s+|about\s+|around\s+|almost\s+)?(?:(?<word>today|just now|yesterday)|(?<count>\d{1,3}|an?|one|a few|few)\s*(?<plus>\+)?\s*(?<unit>seconds?|secs?|minutes?|mins?|hours?|hrs?|h|days?|d|weeks?|wks?|w|months?|mths?|mos?|years?|yrs?|y)\s+ago)\b/gi;
+export function relativePosted(text) {
+  const ages = Array.from(String(text || "").matchAll(POSTED_AGO), ({ groups }) => {
+    if (groups.word) return /yesterday/i.test(groups.word) ? 1 : 0;
+    const count = /^\d/.test(groups.count) ? Number(groups.count) : /few/i.test(groups.count) ? 3 : 1;
+    const unit = groups.unit.toLowerCase();
+    const days = /^(?:s|h|mi)/.test(unit) ? 0 : /^d/.test(unit) ? count : /^w/.test(unit) ? count * 7
+      : /^m/.test(unit) ? count * 30 + 1 : count * 365;
+    return days + (groups.plus || groups.more ? 1 : 0);
+  });
+  if (!ages.length) return null;
+  return { days: Math.max(...ages), conflict: new Set(ages).size > 1 };
+}
+// The India date that many days before now.
+export const indiaDateDaysAgo = (days, now = Date.now()) =>
+  new Date(now + 330 * 60_000 - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 // "0–1 years" is the usual Indian way to say freshers can apply. "0–2 years" also
 // takes freshers; students see those jobs marked "0–2 yrs" in their own section.
 // Wider ranges (0–3 years and up) stay held.
@@ -430,6 +453,9 @@ export function heldOnlyForFullTime(job, now = Date.now()) {
   const confirmed = { ...current, staffReviewed: false, fullTimeConfirmed: { by: "check", hash: job.hash } };
   return assess(confirmed, now).eligibleForApproval === true;
 }
+// Every rule passes, but the company itself has not been confirmed as an employer.
+export const EMPLOYER_UNCONFIRMED =
+  "New company: every check passed. Its jobs are shown once the research agent or a member of staff confirms this is the employer's own site.";
 export function assess(job, now = Date.now()) {
   const t = plain(job.description),
     title = job.title || "";
@@ -467,9 +493,13 @@ export function assess(job, now = Date.now()) {
     if (Number.isFinite(postedMs) && Date.parse(today) - postedMs > MAX_POSTED_DAYS * DAY_MS)
       return { status: "review", reason: `The employer posted this job on ${String(job.postedDate).slice(0, 10)}, more than ${MAX_POSTED_DAYS} days ago.` };
   }
-  // A page with no posted date counts from when 1St-Role first found the job.
-  else if (Number.isFinite(job.firstFoundAt) && now - job.firstFoundAt > MAX_POSTED_DAYS * DAY_MS)
-    return { status: "review", reason: `The page gives no posted date and 1St-Role first found this job more than ${MAX_POSTED_DAYS} days ago.` };
+  // A page with no posted date counts from when 1St-Role first found the job. So
+  // does a page that only says "posted 3 days ago": it can go on saying that for months.
+  if ((!job.postedDate || job.postedDateFrom === "relative") && Number.isFinite(job.firstFoundAt) &&
+      now - job.firstFoundAt > MAX_POSTED_DAYS * DAY_MS)
+    return { status: "review", reason: job.postedDate
+      ? `The page only says how long ago the job was posted, and 1St-Role first found this job more than ${MAX_POSTED_DAYS} days ago.`
+      : `The page gives no posted date and 1St-Role first found this job more than ${MAX_POSTED_DAYS} days ago.` };
   if (job.closingDate && job.closingDate < today)
     return { status: "rejected", reason: "The published application deadline has passed." };
   if (job.openingDate && job.openingDate > today)
@@ -530,6 +560,10 @@ export function assess(job, now = Date.now()) {
       status: "review",
       reason: "Explicit zero-experience or fresher eligibility was not found.",
     };
+  // A site 1St-Role found by itself shows nothing until the research agent or a
+  // member of staff has confirmed, once, that it is the employer's own site.
+  if (job.employerUnconfirmed)
+    return { status: "review", reason: EMPLOYER_UNCONFIRMED, quote: match, experienceBand: band };
   if (!job.staffReviewed)
     return {
       status: "review",
@@ -560,6 +594,9 @@ export function carryOver(before, fresh, now = Date.now()) {
     ...(before.foundBy && !fresh.foundBy ? { foundBy: before.foundBy } : {}),
     ...(before.origin && !fresh.origin ? { origin: before.origin } : {}),
     ...(before.duplicateOf ? { duplicateOf: before.duplicateOf } : {}),
+    // Only confirming the company lifts this; a re-read of the page does not.
+    ...(before.employerUnconfirmed && fresh.employerUnconfirmed === undefined ? { employerUnconfirmed: true } : {}),
+    ...(before.companyId && !fresh.companyId ? { companyId: before.companyId } : {}),
   };
 }
 

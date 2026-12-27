@@ -3,7 +3,7 @@
 // in the address: https://<site>/mcp/<key>. Signed-in staff may also call it.
 import { advanceDaily, isStaff } from "./api.mjs";
 import { digest } from "./policy.mjs";
-import { getBrief, submitJob, readPage, listJobs, removeJob, confirmFullTime, addCompanies, reportLead, publishLinkedInJob, ToolError } from "./agent-tools.mjs";
+import { getBrief, submitJob, readPage, listJobs, removeJob, confirmFullTime, confirmEmployerSite, addCompanies, reportLead, publishLinkedInJob, ToolError } from "./agent-tools.mjs";
 
 const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS = `1St-Role publishes verified full-time IT jobs for freshers in India.
@@ -13,7 +13,8 @@ You are its research agent. Work like this:
 3. Open each employer page with read_page and submit vacancies with submit_job, copying passages exactly from read_page's text. 1St-Role re-reads the page and applies fixed rules; read the outcome and reason it returns.
 4. Use list_jobs(status "live") and remove_job for jobs that have closed, became old, or turn out to charge a fee or need experience.
 5. Use confirm_full_time for held jobs whose page shows a regular full-time role without saying "full-time".
-6. Add employers worth watching every day with add_companies.
+6. Use confirm_employer for every company in companies_to_confirm: open its website and say whether it is the hiring company's own site or a job site, staffing firm or training seller.
+7. Add employers worth watching every day with add_companies.
 Never submit internships, contracts, part-time roles, or jobs that ask for a fee.`;
 
 const str = (description) => ({ type: "string", description });
@@ -93,6 +94,20 @@ const tools = [
       required: ["job_id", "reason"], additionalProperties: false,
     },
     run: (db, env, args) => confirmFullTime(db, env, args),
+  },
+  {
+    name: "confirm_employer",
+    description: "For a company in get_brief's companies_to_confirm: say whether its website is the hiring company's own site. 1St-Role found these sites by itself (from a name in a job alert, a search or a blog link) and keeps their jobs hidden until this one check. employer true: its waiting jobs are read again and published if every rule still passes. employer false (a job board or aggregator listing other companies' jobs, a staffing or recruitment firm hiring for clients, a training institute, or a site that sends applicants to another job site): the site is dropped for good and its jobs removed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        company_id: str("company_id from companies_to_confirm."),
+        employer: { type: "boolean", description: "true only when the site is the website of the company that itself hires for these jobs." },
+        reason: str("What on the site shows it, in one sentence."),
+      },
+      required: ["company_id", "employer", "reason"], additionalProperties: false,
+    },
+    run: (db, env, args) => confirmEmployerSite(db, env, args),
   },
   {
     name: "add_companies",

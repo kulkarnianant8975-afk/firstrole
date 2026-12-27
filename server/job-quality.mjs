@@ -4,7 +4,7 @@
 // stays, with the employer's own page preferred; the others are held as copies and
 // come back by themselves if the one shown closes.
 import { visible, sameJob, judged, validHTTPS } from "./policy.mjs";
-import { notAnEmployerSite } from "./company-finder.mjs";
+import { notAnEmployerSite, droppedSitePages } from "./company-finder.mjs";
 
 const firstFound = (job) => job.firstFoundAt || job.staffCheckedAt || job.checkedAt || 0;
 
@@ -46,10 +46,13 @@ export async function hideDuplicateJobs(db, now = Date.now()) {
 export async function dropBoardJobs(db, now = Date.now()) {
   const rows = (await db.prepare(`SELECT id,payload FROM jobs WHERE status IN ('verified','review')
     AND json_extract(payload,'$.official')=1`).all()).results;
+  // Also the sites found to be job sites by what their own pages say, by the
+  // research agent or by staff: a job board can carry any name.
+  const onDroppedSite = await droppedSitePages(db);
   let dropped = 0;
   for (const row of rows) {
     const job = JSON.parse(row.payload);
-    if (!validHTTPS(job.officialUrl) || !notAnEmployerSite(job.officialUrl)) continue;
+    if (!validHTTPS(job.officialUrl) || !(notAnEmployerSite(job.officialUrl) || onDroppedSite(job.officialUrl))) continue;
     const next = { ...job, status: "rejected", active: false, checkedAt: now,
       reason: "This page is on a job board or blog, not the employer's own site." };
     delete next.eligibleForApproval;

@@ -193,7 +193,7 @@ const aiJobs = [
 test("vacancies listed as text are read by the AI, each with its own address; an unchanged page is not read again", async (t) => {
   const d = db();
   d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("co1", "Current Openings", "https://kizora.example/", "https://kizora.example/careers", "search", "no-jobs", 0, 0, "{}");
+    .run("co1", "Current Openings", "https://kizora.example/", "https://kizora.example/careers", "sheet", "no-jobs", 0, 0, "{}");
   d.sql.prepare("INSERT INTO jobs VALUES (?,?,?,?)").run("lead-a", "review", Date.now(), JSON.stringify({
     id: "lead-a", title: "Python Developer", company: "Kizora Software Pvt Ltd", official: false, status: "review",
     discoveryUrl: "https://www.linkedin.com/jobs/view/77/", sourceKind: "job-alert-email", checkedAt: Date.now() }));
@@ -334,7 +334,7 @@ test("company websites seen in research searches are added, hiring systems are n
 test("a saved careers page that has gone is found again from the home page", async (t) => {
   const d = db();
   d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
-    .run("co1", "Moved Soft", "https://moved.example/", "https://moved.example/old-careers", "search", "ok", 0, 0, "{}");
+    .run("co1", "Moved Soft", "https://moved.example/", "https://moved.example/old-careers", "sheet", "ok", 0, 0, "{}");
   const site = {
     "https://moved.example/": '<a href="/join-us">Join us</a>',
     "https://moved.example/join-us": jobPage("Java Developer", "Full-time role in Pune, India. Freshers are welcome. Java and SQL."),
