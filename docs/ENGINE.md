@@ -62,6 +62,9 @@ the engine looks at first.
 - **A starter list** of data and analytics employers (`config/data-employers.json`)
   is looked up like alert names: each site is read and must name the company, and
   the company is confirmed once like any other a program found.
+- **Their company names are always looked up.** While 150 or more newly found
+  companies wait for their first read, names from other tracks are not looked up
+  (they would only join the line); names from these two tracks still are.
 - **A company seen hiring in these tracks is marked** (`dataEmployer` on the
   company: a data role in a job alert, on its careers page, or the starter list).
   Marked companies are looked up first, read first within each group (known

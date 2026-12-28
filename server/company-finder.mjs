@@ -164,6 +164,10 @@ export function employerConfirmed(company, saved = null) {
     boardOf(company.careers_url || "") || boardOf(company.website));
 }
 
+// Newly found companies waiting for their first read; above this, only names from
+// the priority tracks are looked up.
+const MAX_UNREAD_COMPANIES = 150;
+
 // AI page reads are one daily allowance shared by every company. Companies known
 // to be employers come first: a third of the allowance is kept for them until the
 // last three hours of the India day, so a rush of newly found companies cannot
@@ -645,9 +649,14 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
     .results.map((row) => row.website));
   for (const row of (await db.prepare("SELECT key, website FROM company_names WHERE status='found' AND website IS NOT NULL").all()).results)
     if (priority.has(row.key) && !marked.has(row.website)) await markDataEmployer(db, row.website);
+  // While many newly found companies still wait for their first read, more names
+  // would only join the line: then only the priority tracks' names are looked up.
+  const inLine = (await directoryNumbers(db, now)).queued;
+  const paused = inLine >= MAX_UNREAD_COMPANIES;
   const due = (await db.prepare("SELECT * FROM company_names WHERE status='new' ORDER BY last_seen_at DESC").all()).results
+    .filter((entry) => !paused || priority.has(entry.key))
     .sort((a, b) => priority.has(b.key) - priority.has(a.key)).slice(0, limit);
-  if (!due.length) return { learned, tried: 0, found: 0, onSystems: 0 };
+  if (!due.length) return { learned, tried: 0, found: 0, onSystems: 0, ...(paused ? { paused: inLine } : {}) };
   const known = (await db.prepare("SELECT website FROM companies").bind().all()).results.map((row) => row.website);
   const started = Date.now();
   let tried = 0, found = 0, onSystems = 0, deferred = 0, priorityTracks = 0;
@@ -692,7 +701,8 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
     await db.prepare("UPDATE company_names SET status=?,website=?,tried_at=? WHERE key=?")
       .bind(website ? "found" : "not-found", website, now, entry.key).run();
   }
-  return { learned, tried, found, onSystems, ...(priorityTracks ? { priorityTracks } : {}), ...(deferred ? { deferred } : {}) };
+  return { learned, tried, found, onSystems, ...(priorityTracks ? { priorityTracks } : {}), ...(deferred ? { deferred } : {}),
+    ...(paused ? { paused: inLine } : {}) };
 }
 
 // Job pages linked from a careers page: links named like a job in our tracks come

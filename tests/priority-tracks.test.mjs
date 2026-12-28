@@ -169,3 +169,19 @@ test("wording that sets only an upper limit on experience takes freshers; a limi
   assert.match(job("Less than 2 years of experience, or 5+ years of experience in consulting.").reason, /mixed range need review/);
   assert.match(job("Minimum 1 year and up to 2 years of experience.").reason, /mixed range need review/);
 });
+
+test("while many newly found companies wait to be read, only names from the priority tracks are looked up", async (t) => {
+  const d = db();
+  for (let i = 0; i < 150; i++) d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("q" + i, "Queued " + i, `https://queued${i}.example/`, null, "alert", "new", 0, 0, "{}");
+  lead(d, "j1", "Java Developer", "Javaworks Technologies");
+  lead(d, "a1", "Junior Data Analyst", "Insightly Labs");
+  const tried = [];
+  serve(t, (url) => url.includes(".keka.com/") ? new Response(null, { status: 302, headers: { location: "/careers/Content/TenantNotFound.html" } })
+    : url.includes("zohorecruit") ? "<title>Page does not exist</title>" : undefined, tried);
+  const result = await findAlertCompanies(d, env, { employers: [] });
+  assert.deepEqual(result, { learned: 2, tried: 1, found: 0, onSystems: 0, priorityTracks: 1, paused: 150 });
+  assert.equal(tried.some((url) => url.includes("javaworks")), false);
+  assert.deepEqual(d.sql.prepare("SELECT key, status FROM company_names ORDER BY key").all().map((row) => [row.key, row.status]),
+    [["insightly labs", "not-found"], ["javaworks technologies", "new"]]);
+});
