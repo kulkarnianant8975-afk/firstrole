@@ -10,7 +10,7 @@ import { checkCompanies, findAlertCompanies, jobSiteSigns, isJobSite, employerCo
 import { indiaDayStart } from "../server/search-budget.mjs";
 import { dropBoardJobs } from "../server/job-quality.mjs";
 import { getBrief, submitJob, confirmEmployerSite } from "../server/agent-tools.mjs";
-import { handleAPI } from "../server/api.mjs";
+import { handleAPI, advanceDaily } from "../server/api.mjs";
 import { healthNumbers } from "../scripts/health-report.mjs";
 import { relativePosted, indiaDateDaysAgo, assess, visible, EMPLOYER_UNCONFIRMED } from "../server/policy.mjs";
 import { acceptPolicies } from "./consent-helper.mjs";
@@ -281,7 +281,7 @@ test("the agent cannot hand in a job from a job site, and a name that leads to a
   serve(t, (url) => url.includes(".keka.com/") ? new Response(null, { status: 302, headers: { location: "/careers/Content/TenantNotFound.html" } })
     : url.includes("zohorecruit") ? "<title>Page does not exist</title>"
     : ["https://hirenest.com/", "https://hirenest.example/categories/python-developer-jobs"].includes(url) ? home : undefined);
-  const found = await findAlertCompanies(d, env);
+  const found = await findAlertCompanies(d, env, { employers: [] });
   assert.deepEqual([found.learned, found.tried, found.found], [1, 1, 0]);
   assert.equal(d.sql.prepare("SELECT COUNT(*) AS n FROM companies").get().n, 0);
   assert.equal(d.sql.prepare("SELECT status FROM company_names").get().status, "not-found");
@@ -327,4 +327,23 @@ test("known employers come first for the day's AI reads; newly found companies u
   // Late in the day what is left is open to everyone.
   counts = await checkCompanies(d, ai, { now: morning + 20 * 3600_000 });
   assert.deepEqual([counts.aiReads, counts.queued, status().found4, reads()], [1, 0, "ok", 5]);
+});
+
+test("a held job judged long ago is read again by the daily run and shown when it passes today's rules", async (t) => {
+  const d = db();
+  company(d, "co1", "Kizora Software", "https://kizora.example/", "https://kizora.example/careers", "sheet");
+  serve(t, { "https://kizora.example/careers": careers(posting("Java Developer")) });
+  // Read without automatic approval, so it waits; then its evidence grows old and its
+  // stored reason is one an older rule gave.
+  await checkCompanies(d, { FIRSTROLE_PAGE_PAUSE_MS: "0" });
+  const old = Date.now() - 5 * DAY;
+  d.sql.prepare(`UPDATE jobs SET checked_at=?, payload=json_set(json_remove(payload,'$.eligibleForApproval'),'$.checkedAt',?,
+    '$.reason','Experience requirements or a mixed range need review; hidden from students.')`).run(old, old);
+  let [job] = jobs(d);
+  assert.deepEqual([job.status, job.eligibleForApproval, visible(job)], ["review", undefined, false]);
+  const api = { DB: d, FIRSTROLE_STAFF_IDS: "owner", FIRSTROLE_AUTO_APPROVE_OFFICIAL: "1", COMPANY_SOURCES: "[]" };
+  for (let step = 0; step < 40; step++) if ((await (await advanceDaily(api)).json()).status !== "running") break;
+  [job] = jobs(d);
+  assert.deepEqual([job.status, job.reviewedBy, visible(job)], ["verified", "auto-official-policy", true]);
+  assert.ok(job.checkedAt > old);
 });

@@ -15,6 +15,7 @@ You are its research agent. Work like this:
 5. Use confirm_full_time for held jobs whose page shows a regular full-time role without saying "full-time".
 6. Use confirm_employer for every company in companies_to_confirm: open its website and say whether it is the hiring company's own site or a job site, staffing firm or training seller.
 7. Add employers worth watching every day with add_companies.
+Data Science and Data Analyst are the priority tracks: get_brief lists their leads and companies first, and most of your searching should be for them.
 Never submit internships, contracts, part-time roles, or jobs that ask for a fee.`;
 
 const str = (description) => ({ type: "string", description });

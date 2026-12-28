@@ -371,3 +371,61 @@ test("a board job held only for 'full-time' reaches the agent, is confirmed, and
   const after = jobs(d)[0];
   assert.deepEqual([after.status, visible(after), after.origin], ["verified", true, "feed:blog"]);
 });
+
+test("a Zoho Recruit list gives no descriptions, so each vacancy is read on its own page; one already read is not read again", async (t) => {
+  resetSystems();
+  const d = db();
+  d.sql.prepare("INSERT INTO companies VALUES (?,?,?,?,?,?,?,?,?)").run("z1", "AddWeb Solution", "https://addweb.zohorecruit.in/",
+    "https://addweb.zohorecruit.in/jobs/Careers", "alert", "new", 0, 0, "{}");
+  const item = (id, title, over = {}) => ({ Posting_Title: title, id: String(id), City: "Ahmedabad", State: "Gujarat", Country: "India", Job_Type: "Full time", ...over });
+  // The same vacancy is listed for two cities; one is abroad; one is not in our tracks; one opened long ago.
+  let list = [item(101, "AI Engineer [Fresher]"), item(105, "AI Engineer [Fresher]", { City: "Jaipur", State: "Rajasthan" }),
+    item(102, "Data Engineer", { City: "Rosario", State: "", Country: "Argentina" }), item(103, "Office Assistant"), item(106, "QA Fresher")];
+  const listPage = () => `<html><head><title>Jobs at AddWeb Solution</title></head><body><h1>Careers</h1>
+    <input type="hidden" id="jobs" value="${JSON.stringify(list).replace(/"/g, "&quot;")}"></body></html>`;
+  const jobPage = (entry, description, experience, opened = 10) => `<html><head><title>${entry.Posting_Title}</title></head><body><script>
+    var job = JSON.parse('${JSON.stringify({ ...entry, Job_Description: description, Work_Experience: experience,
+      Date_Opened: daysAgo(opened).slice(0, 10) }).replace(/\\/g, "\\\\").replace(/'/g, "\\'")}');</script></body></html>`;
+  const pages = () => ({
+    "https://addweb.zohorecruit.in/jobs/Careers": listPage(),
+    "https://addweb.zohorecruit.in/jobs/Careers/101/AI-Engineer-Fresher": jobPage(item(101, "AI Engineer [Fresher]"),
+      "<p>Build and test machine learning models in Python with the team. Freshers can apply.</p>", "Fresher"),
+    "https://addweb.zohorecruit.in/jobs/Careers/104/Junior-Data-Analyst": jobPage(item(104, "Junior Data Analyst"),
+      "<p>Write SQL queries and build Power BI dashboards and reports.</p>", "1-3 years"),
+    "https://addweb.zohorecruit.in/jobs/Careers/106/QA-Fresher": jobPage(item(106, "QA Fresher"),
+      "<p>Manual testing of web apps. Freshers can apply.</p>", "Fresher", 130),
+  });
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (input) => {
+    const url = String(input).split("#")[0];
+    seen.push(url);
+    return pages()[url] !== undefined ? new Response(pages()[url], { headers: { "content-type": "text/html" } }) : new Response("not found", { status: 404 });
+  });
+  let counts = await checkCompanies(d, env);
+  // The job opened 10 days ago: the hiring system gives the exact day, so the 30 days students are shown apply,
+  // not the few days allowed for undated finds. The one opened 130 days ago is set aside.
+  assert.deepEqual([counts.published, counts.held, counts.blocked, counts.old, counts.heldNotStored], [1, 0, 1, 1, 0]);
+  assert.equal(seen.filter((url) => url.includes("/105/")).length, 0);
+  const [job] = jobs(d);
+  assert.deepEqual([job.title, job.status, job.track, job.officialUrl, job.postedDate, job.location, job.employment],
+    ["AI Engineer [Fresher]", "verified", "Data Science", "https://addweb.zohorecruit.in/jobs/Careers/101/AI-Engineer-Fresher",
+      daysAgo(10).slice(0, 10), "Ahmedabad, Gujarat, India", "Full time"]);
+  assert.match(job.description, /Freshers can apply/);
+  const saved = () => JSON.parse(d.sql.prepare("SELECT payload FROM companies").get().payload);
+  assert.match(saved().note, /2 vacancies in our tracks\. 1 outside India was left out\./);
+  assert.match(saved().log.find((entry) => entry.title === "QA Fresher").result, /more than 30 days ago/);
+  // The same list the next day: nothing is read again.
+  d.sql.prepare("UPDATE companies SET next_check_at=0").run();
+  seen.length = 0;
+  counts = await checkCompanies(d, env);
+  assert.deepEqual([counts.unchanged, seen], [1, ["https://addweb.zohorecruit.in/jobs/Careers"]]);
+  // A vacancy added to the list changes the page's data: only the new one's page is read.
+  list = [...list, item(104, "Junior Data Analyst")];
+  d.sql.prepare("UPDATE companies SET next_check_at=0").run();
+  seen.length = 0;
+  counts = await checkCompanies(d, env);
+  assert.equal(seen.filter((url) => url.includes("/101/")).length, 0);
+  assert.equal(seen.filter((url) => url.includes("/104/")).length, 1);
+  assert.deepEqual([counts.unchanged, counts.published, counts.blocked], [0, 0, 2]);
+  assert.match(saved().log.find((entry) => entry.title === "Junior Data Analyst").result, /1\+ years|at least 1 year|asks for/);
+});

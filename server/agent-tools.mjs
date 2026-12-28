@@ -4,7 +4,7 @@
 // own, checks that every passage and date is really there, and applies the same
 // fixed rules as for every other job. The agent decides; the rules still gate.
 import { assess, digest, plain, companyLink, validHTTPS, datesIn, heldOnlyForFullTime, keepFullTime, visible, carryOver,
-  TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace, recruiterCompany } from "./policy.mjs";
+  TRACKS, PRIORITY_TRACKS, MAX_POSTED_DAYS, leadExclusion, leadTooOld, roleFor, linkedInJobUrl, indiaPlace, recruiterCompany } from "./policy.mjs";
 import { officialJob, recheckOfficialPage, squash, isEmployerPage } from "./lead-research.mjs";
 import { jobObjects, embeddedJobText, zohoJobs } from "./lead-intake.mjs";
 import { readPublicPage, BlockedError } from "./page-reader.mjs";
@@ -80,9 +80,13 @@ export function agentLeads(rows, env, now = Date.now()) {
       !(job.agentTried && now - job.agentTried.at < LEAD_RETRY))
     .map((job) => ({ job, track: TRACKS.includes(job.track) ? job.track : roleFor(job.title || "", job.description || "") }))
     .filter(({ job, track }) => track && !seen.has(leadKey(job)) && seen.add(leadKey(job)))
-    .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || "") }))
-    .filter(({ job, fresher, big }) => fresher || (!big && entryTitle.test(job.title || "")))
-    .sort((a, b) => (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
+    .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || ""),
+      priority: PRIORITY_TRACKS.includes(track) }))
+    // In the priority tracks (Data Science, Data Analyst) an ordinary title at a
+    // smaller company is worth a look too: "Data Analyst" often takes 0–2 years
+    // without saying so in the title. These leads are few, and they come first.
+    .filter(({ job, fresher, big, priority }) => fresher || (!big && (priority || entryTitle.test(job.title || ""))))
+    .sort((a, b) => (b.priority - a.priority) || (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
 }
 
 const outcomeOf = (job) => visible(job) ? "published" : job.status === "rejected" ? "rejected" : "held";
@@ -101,16 +105,23 @@ export async function getBrief(db, env, now = Date.now()) {
   const pageOf = (c) => String(c.careers_url || c.website).replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
   // Companies on a hiring system that 1St-Role reads as data (Keka) need no visit:
   // every vacancy, with its experience range and date, is already read exactly.
-  const watched = (await db.prepare(`SELECT name, website, careers_url FROM companies WHERE status='ok'
-    AND json_extract(payload,'$.structured') IS NULL
-    AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<? ORDER BY checked_at DESC`).bind(now - COMPANY_REREAD).all()).results
+  // Companies seen hiring in the priority tracks come first.
+  const watched = (await db.prepare(`SELECT name, website, careers_url, json_extract(payload,'$.dataEmployer') AS dataEmployer
+    FROM companies WHERE status='ok' AND json_extract(payload,'$.structured') IS NULL
+    AND COALESCE(json_extract(payload,'$.agentReadAt'),0)<?
+    ORDER BY (json_extract(payload,'$.dataEmployer') IS NOT NULL) DESC, checked_at DESC`).bind(now - COMPANY_REREAD).all()).results
     .filter((c, i, list) => list.findIndex((other) => pageOf(other) === pageOf(c)) === i);
+  const priorityFirst = (jobs) => [...jobs.filter((job) => PRIORITY_TRACKS.includes(job.track)), ...jobs.filter((job) => !PRIORITY_TRACKS.includes(job.track))];
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
     goal: "Find full-time IT jobs in India that freshers (0 years, or 0–1 years) can apply for, posted in the last few days, on the employer's own website or its own hiring system. Submit each with submit_job.",
     tracks: TRACKS,
+    // The owner's main priority. Their leads and companies are listed first in
+    // every list below: work them first, and search for them most.
+    priority_tracks: PRIORITY_TRACKS,
     rules: [
+      `${PRIORITY_TRACKS.join(" and ")} come first: fresher jobs in these two tracks are 1St-Role's main priority.`,
       "The job page must be on the company's own website or its hiring system (Greenhouse, Lever, Zoho Recruit, Keka, Darwinbox, Workday and the like). Never LinkedIn, Naukri, Indeed, Internshala or other job sites, blogs or 'job alert' sites.",
       "The page must say freshers can apply, or 0 years / 0–1 years / 0–2 years (0–2 year jobs are shown marked '0–2 yrs'). '0–3 years', '1+ years' and similar are held.",
       `The employer must have posted it within ${MAX_POSTED_DAYS} days. Prefer jobs from the last 7 days; give the posted date shown on the page.`,
@@ -126,7 +137,7 @@ export async function getBrief(db, env, now = Date.now()) {
     live_jobs_to_recheck: live.filter((job) => !job.provider && job.applyRoute !== "linkedin" &&
       validHTTPS(job.companyApplyUrl) && now - (job.staffCheckedAt || 0) > 2 * DAY)
       .map((job) => ({ ...brief(job), url: job.companyApplyUrl })),
-    held_only_for_full_time: held.filter((job) => heldOnlyForFullTime(job, now)).map(brief),
+    held_only_for_full_time: priorityFirst(held.filter((job) => heldOnlyForFullTime(job, now))).map(brief),
     // Sites a program found (from a name in a job alert, a search or a blog link).
     // Their jobs pass every rule but stay hidden until the site is confirmed, once,
     // as the employer's own.
@@ -134,10 +145,12 @@ export async function getBrief(db, env, now = Date.now()) {
       .map(({ waitingSince, ...company }) => company),
     held_reasons: reasons,
     companies_waiting: watched.length,
-    watched_companies_with_openings: watched.slice(0, 150).map((c) => ({ company: c.name, careers_url: c.careers_url || c.website })),
+    watched_companies_with_openings: watched.slice(0, 150).map((c) => ({ company: c.name, careers_url: c.careers_url || c.website,
+      ...(c.dataEmployer ? { priority_track: true } : {}) })),
     leads_waiting: leads.length,
-    leads_to_find_on_company_sites: leads.slice(0, 100).map(({ job, track, fresher, big }) => ({
+    leads_to_find_on_company_sites: leads.slice(0, 100).map(({ job, track, fresher, big, priority }) => ({
       job_id: job.id, company: job.company, title: job.title, track, location: job.location,
+      ...(priority ? { priority_track: true } : {}),
       seen_on: job.source || job.discoveryUrl, ...(linkedInJobUrl(job.discoveryUrl) ? { linkedin_job: true } : {}),
       ...(fresher ? { fresher_in_title: true } : {}), ...(big ? { large_employer: true } : {}),
       ...(fresher && linkedInJobUrl(job.discoveryUrl)

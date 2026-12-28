@@ -92,9 +92,11 @@ test("the email says what the free engine did, how many companies it watches, an
   assert.deepEqual(today.directory, { total: 5, keka: 1, zoho: 1, due: 1, queued: 2 });
   assert.match(today.engine.searchDown, /HTTP 402/);
   const problems = healthProblems({ ...today, agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 } }, { live: 30 });
-  assert.equal(problems.length, 2);
-  assert.match(problems[0], /prepaid credit is used up.*keeps working from the companies it watches/);
-  assert.match(problems[1], /ran only 3 of its 24 hourly cycles/);
+  assert.equal(problems.length, 3);
+  // None of the priority tracks' jobs is live in this empty database: that is said first.
+  assert.match(problems[0], /No Data Science or Data Analyst job is live/);
+  assert.match(problems[1], /prepaid credit is used up.*keeps working from the companies it watches/);
+  assert.match(problems[2], /ran only 3 of its 24 hourly cycles/);
   // A healthy day: every cycle ran, search works, few companies waiting.
   assert.deepEqual(healthProblems({ agentActivity: 40, live: 30, newLive: 3, backup: { ageHours: 5 }, engineErrors: [],
     engine: { cycles: 24, searchDown: null }, directory: { total: 900, due: 40 } }, { live: 30 }), []);

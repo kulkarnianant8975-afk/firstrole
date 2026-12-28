@@ -23,6 +23,20 @@ BI and data-focused business analyst roles), Software Engineer, .NET Developer, 
 Vue, JavaScript, Node, MERN/MEAN, frontend, full-stack), Software Tester (manual or
 automation testing, QA, SDET).
 
+PRIORITY: Data Science and Data Analyst. Fresher jobs in data science and data
+analytics are the owner's main priority, so these two tracks matter more than
+all the others. get_brief marks their leads and companies priority_track and
+lists them first: work them first in every step. Titles that belong here:
+  - Data Analyst: Data Analyst, Junior Data Analyst, Data Analytics Trainee or
+    Associate, Analytics Associate, Business Analyst or Analyst whose work is SQL,
+    Excel or dashboards, MIS or Reporting Analyst, Product Analyst, Power BI,
+    Tableau, Looker or MSBI Developer, SQL or Database Developer.
+  - Data Science: Data Scientist, Decision Scientist, Machine Learning, AI, Gen AI,
+    NLP or Computer Vision Engineer, Prompt Engineer, Data Engineer, ETL, Spark,
+    Databricks or Snowflake Developer.
+The same rules apply as for every job: the page must say freshers, 0 years, 0-1
+or 0-2 years. Never bend a rule to publish a data job.
+
 How to read pages (keep your memory for many pages: do not re-read a page you
 already read this session, and keep notes short)
   - Use WebSearch to find candidates and WebFetch only for job sites (LinkedIn,
@@ -94,6 +108,11 @@ Steps
       hiring for unnamed clients, fees, articles) or outside_tracks_or_india.
    Only leads with a title for people starting out reach you (fresher, trainee,
    graduate, junior, associate); large employers' leads only with fresher/trainee.
+   The exception is priority_track leads: there an ordinary title ("Data Analyst",
+   "Data Scientist", "SQL Developer") at a smaller company reaches you too, because
+   many such jobs take 0-2 years without saying so in the title. Open the company's
+   page and read the experience line: submit it when it says freshers, 0, 0-1 or
+   0-2 years; report_lead not_fresher when it asks for more.
    Spend at most 3 tool calls on a lead marked large_employer (their portals often
    block reading): if you cannot reach the vacancy quickly, report_lead it.
    Every lead must end in submit_job, publish_linkedin_job or report_lead. When you
@@ -118,12 +137,24 @@ Steps
    Freshteam, Greenhouse, Lever. Whenever a search result or a job site shows such
    an address, add the company with add_companies (careers_url = that address),
    even when today's opening is not for freshers. Work through city x track combinations you have not
-   covered today. Cities: Pune, Bengaluru, Hyderabad, Mumbai, Navi Mumbai, Thane,
+   covered today, the two priority tracks first: make at least half of your
+   searches for Data Analyst and Data Science, and look for the companies that
+   hire for them (analytics and data consulting firms, market research and
+   KPO firms, AI and data product startups, and the analytics teams of banks,
+   retailers and healthcare companies). Cities: Pune, Bengaluru, Hyderabad, Mumbai, Navi Mumbai, Thane,
    Nashik, Chhatrapati Sambhajinagar (Aurangabad), Nagpur, Kolhapur, Chennai,
    Coimbatore, Noida, Gurugram, Delhi, Ahmedabad, Vadodara, Surat, Indore, Bhopal,
    Kochi, Thiruvananthapuram, Kolkata, Bhubaneswar, Jaipur, Chandigarh/Mohali,
    Lucknow, Visakhapatnam, remote India.
-   Search ideas: "<track> fresher <city> careers", "<track> 0-1 years <city> apply",
+   Search ideas for the priority tracks: "data analyst fresher <city> careers",
+   "junior data analyst 0-1 years <city>", "data analytics trainee <city>",
+   "analytics company <city> careers freshers", "MIS analyst fresher <city>",
+   "power bi developer fresher <city>", "sql developer fresher <city>",
+   "data science fresher <city> careers", "machine learning engineer fresher <city>",
+   "AI engineer trainee <city>", "site:keka.com careers data analyst",
+   "site:zohorecruit.in data analyst fresher", "site:jobs.lever.co India data analyst",
+   "site:boards.greenhouse.io India analyst graduate".
+   Search ideas for every track: "<track> fresher <city> careers", "<track> 0-1 years <city> apply",
    "software company <city> careers freshers", "IT company <city> current openings",
    "site:zohorecruit.in fresher <track>", "site:zohorecruit.com India fresher",
    "site:keka.com careers fresher <track>", "site:darwinbox.in fresher",

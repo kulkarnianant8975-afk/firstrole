@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { visible, assess, TRACKS } from "../server/policy.mjs";
+import { visible, assess, TRACKS, PRIORITY_TRACKS } from "../server/policy.mjs";
+import { agentLeads } from "../server/agent-tools.mjs";
 import { adminEmails } from "../server/registrations.mjs";
 import { searchUsage } from "../server/search-budget.mjs";
 import { companiesToConfirm, directoryNumbers } from "../server/company-finder.mjs";
@@ -20,7 +21,9 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
   const rows = (await db.prepare("SELECT status, payload FROM jobs WHERE status='verified'").all()).results
     .map((row) => ({ ...JSON.parse(row.payload), status: row.status }));
   const live = rows.filter((job) => visible(job, now));
-  const byTrack = Object.fromEntries(TRACKS.map((track) => [track, live.filter((job) => job.track === track).length]));
+  // The owner's priority tracks are listed first.
+  const byTrack = Object.fromEntries([...PRIORITY_TRACKS, ...TRACKS.filter((track) => !PRIORITY_TRACKS.includes(track))]
+    .map((track) => [track, live.filter((job) => job.track === track).length]));
   const wider = live.filter((job) => assess(job, now).experienceBand === "0-2").length;
   // Jobs that went live for the first time in the last 24 hours, and who found them.
   const fresh = (await db.prepare(`SELECT d.job_id, MIN(d.checked_at) AS at FROM job_decisions d WHERE d.status='verified'
@@ -59,6 +62,16 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     : job.foundBy === AGENT || job.reviewedBy === AGENT || job.origin === "agent" ? "research agent"
     : job.origin === "company-page" || job.foundBy === "company-finder" ? "company pages" : "other";
   const usage = await searchUsage(db, env, now);
+  // How the priority tracks stand: jobs read from company pages this week and held,
+  // and leads waiting for the research agent (the same list its brief gives it).
+  const waiting = (await db.prepare("SELECT id,status,payload FROM jobs WHERE status='review' ORDER BY checked_at DESC LIMIT 4000").all()).results
+    .map((row) => ({ ...JSON.parse(row.payload), status: row.status }));
+  const inPriority = (job) => PRIORITY_TRACKS.includes(job.track);
+  const priority = {
+    tracks: PRIORITY_TRACKS, live: live.filter(inPriority).length, newLive: freshLive.filter(inPriority).length,
+    held: waiting.filter((job) => job.official && inPriority(job) && (job.checkedAt || 0) >= now - 7 * DAY).length,
+    leads: agentLeads(waiting, env, now).filter((lead) => lead.priority).length,
+  };
   // Companies a program found whose jobs wait for the one-time employer check.
   const unconfirmed = await companiesToConfirm(db, now);
   let backup = null;
@@ -76,7 +89,7 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
     newLiveTitles: freshLive.slice(0, 12).map((job) => `${job.title} — ${job.company}`),
     newLiveBy: freshLive.reduce((all, job) => ({ ...all, [originOf(job)]: (all[originOf(job)] || 0) + 1 }), {}),
     agentActivity, students: { total: students?.total || 0, fresh: students?.fresh || 0 },
-    companies, engineErrors, usage, backup, engine,
+    companies, engineErrors, usage, backup, engine, priority,
     directory,
     toConfirm: { companies: unconfirmed.length, jobs: unconfirmed.reduce((sum, company) => sum + company.jobs.length, 0),
       overdue: unconfirmed.filter((company) => now - company.waitingSince > 36 * HOUR).length },
@@ -91,6 +104,8 @@ export function healthProblems(today, yesterday) {
   if (yesterday && yesterday.live >= 10 && today.live < yesterday.live * 0.7)
     problems.push(`Live jobs fell from ${yesterday.live} to ${today.live} since yesterday.`);
   if (!today.newLive) problems.push("No new job went live in the last 24 hours.");
+  if (today.priority && !today.priority.live)
+    problems.push(`No ${today.priority.tracks.join(" or ")} job is live. These are the priority tracks: ${today.priority.leads} of their leads are waiting for the research agent and ${today.priority.held} of their jobs were read this week and held.`);
   if (!today.backup) problems.push("No daily backup of the database was found.");
   else if (today.backup.ageHours > 36) problems.push(`The newest database backup is ${today.backup.ageHours} hours old.`);
   if (today.engine?.searchDown) problems.push(today.engine.searchDown +
@@ -114,6 +129,8 @@ function render(today, yesterday, problems, site) {
     "",
     `Live jobs: ${today.live}${change}, of which ${today.wider} are marked 0–2 years.`,
     tracks.join(" · "),
+    ...(today.priority ? [`Priority tracks (${today.priority.tracks.join(", ")}): ${today.priority.live} live, ${today.priority.newLive} new in the last 24 hours. ` +
+      `${today.priority.held} more were read from company pages this week and held; ${today.priority.leads} leads are waiting for the research agent.`] : []),
     "",
     `New jobs live in the last 24 hours: ${today.newLive}` + (Object.keys(today.newLiveBy || {}).length
       ? ` (${Object.entries(today.newLiveBy).map(([origin, n]) => `${n} from ${origin}`).join(", ")}).` : "."),

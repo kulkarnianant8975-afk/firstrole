@@ -21,7 +21,7 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
 |---|---|---|
 | Company list | Every employer 1St-Role knows, with its careers address and when to read it next | `companies` table |
 | Hiring-system readers | Read a company's whole vacancy list as data, with no browser and no AI | `server/hiring-systems.mjs` (Keka), `server/providers.mjs` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) |
-| Page reader | Reads ordinary careers pages; uses the AI reader, within its daily limit, when a page has no structured data | `server/company-finder.mjs` |
+| Page reader | Reads ordinary careers pages; uses the AI reader, within its daily limit, when a page has no structured data. A Zoho Recruit list gives titles but no descriptions, so each vacancy in our tracks is read on its own page (`/jobs/Careers/<id>/<title>`), once | `server/company-finder.mjs` |
 | Rules | The fixed rules every job must pass; nothing overrides them | `server/policy.mjs` (`assess`) |
 | Research agent | Claude, four runs a day: confirms newly found companies, judges held jobs, works entry-level LinkedIn leads, finds new companies | `agent/`, `server/agent-tools.mjs` |
 | Health email | One email a day: what ran, what was found, what needs attention | `scripts/health-report.mjs` |
@@ -45,6 +45,36 @@ like any other, but nothing from it is shown until it has been confirmed once as
 an employer (see "What keeps the list trustworthy"). A company on the owner's
 sheet, one the research agent added, and one that holds its own account on a
 hiring system need no confirmation.
+
+## Priority tracks: Data Science and Data Analyst
+
+Fresher jobs in data science and data analytics are the owner's main priority,
+so these two tracks come first (`PRIORITY_TRACKS` in `server/policy.mjs`). The
+rules a job must pass are the same for every track; the priority decides what
+the engine looks at first.
+
+- **Titles are read widely** (`roleFor`): Data Analytics Trainee, Analytics
+  Associate, Reporting or Product Analyst, Power BI, Looker and MSBI Developer,
+  SQL and Database Developer; Decision Scientist, AI Analyst, Prompt Engineer,
+  ETL, Spark, Databricks and Snowflake Developer. A plain "Analyst" or "MIS
+  Executive" counts when its page names two data tools (SQL, Excel, Power BI,
+  dashboards, reports...).
+- **A starter list** of data and analytics employers (`config/data-employers.json`)
+  is looked up like alert names: each site is read and must name the company, and
+  the company is confirmed once like any other a program found.
+- **A company seen hiring in these tracks is marked** (`dataEmployer` on the
+  company: a data role in a job alert, on its careers page, or the starter list).
+  Marked companies are looked up first, read first within each group (known
+  employers, then newly found), and listed first for the research agent.
+- **The research agent** gets their leads first, including ordinary titles
+  ("Data Analyst") at smaller companies, and makes at least half its searches for
+  these two tracks.
+- **The daily email** has a line for them and warns when none of their jobs is live.
+- **Students** see the two tracks first among the role filters.
+
+To change the priority, edit `PRIORITY_TRACKS`, the PRIORITY paragraph and search
+ideas in `agent/research-prompt.md`, the starter list, and the order of `TRACKS`
+in `src/student/shared.js`.
 
 ## One hourly cycle (`scripts/daily-search.mjs --worker`)
 
@@ -89,6 +119,11 @@ hiring system need no confirmation.
 - **The hiring system's own fields decide first.** An experience field of
   `1-3 Years` rejects; `0-3 Years` is held; `0-1` and `0-2` pass; a posting day
   more than 30 days ago is held.
+- **An upper limit with no lower one takes freshers.** "Up to 2 years of
+  experience", "less than 1 year of relevant experience" and "fresh graduates ...
+  are encouraged to apply" count like 0-2 or 0-1 years. The word experience must
+  follow the limit ("probation of up to 1 year" is not one), and a second clause
+  asking for more still holds the job.
 - **Thirty days, always.** A job with no posting date is shown for 30 days from
   the day it was first found. That day survives every re-read (`carryOver`). A
   page that gives the age only in words ("Posted 1mo ago") is read as a date

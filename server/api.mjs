@@ -414,13 +414,17 @@ export async function advanceDaily(env) {
       // (thousands of them) must not crowd those out of the list.
       const approved = await all(db, `SELECT * FROM jobs WHERE status IN ('verified','review')
         AND json_extract(payload,'$.official')=1 ORDER BY status DESC, checked_at ASC LIMIT 3000`);
+      // A held job is read again when fresh evidence would let it through: its page
+      // was read days ago, or a rule has changed since it was judged. Without this
+      // such a job waited for ever, because old evidence alone kept it off this list.
+      const withFreshEvidence = (job) => assess({ ...job, checkedAt: Date.now(), independentCheck: true });
       const rechecks = approved.map(decode)
         // Also a job that would be held only because its page never says full-time:
         // once it has its second check, the research agent can confirm it.
         .filter((job) => job.official && job.provider && job.requisitionId &&
           (job.status === "verified" || job.eligibleForApproval ||
-            assess({ ...job, independentCheck: true }).eligibleForApproval ||
-            (!job.independentCheck && assess({ ...job, independentCheck: true }).reason === FULL_TIME_UNSTATED)))
+            withFreshEvidence(job).eligibleForApproval ||
+            (!job.independentCheck && withFreshEvidence(job).reason === FULL_TIME_UNSTATED)))
         .slice(0, 400).map((job) => ({ type: "recheck", jobId: job.id,
           label: `Recheck · ${job.company} · ${job.title}` }));
       row = await createRun(db, id, DAILY_OWNER, [...rechecks, ...discoveryTasks(env, indiaTime.getUTCHours())], env);

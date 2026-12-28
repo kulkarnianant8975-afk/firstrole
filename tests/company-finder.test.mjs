@@ -300,7 +300,7 @@ test("company names from IT job alerts are looked up once: hiring-system account
       return new Response(`<title>Nowhere</title><p>${"This domain is for sale. ".repeat(20)}</p>`, { headers: { "content-type": "text/html" } });
     return new Response("not found", { status: 404 });
   });
-  const result = await findAlertCompanies(d, env);
+  const result = await findAlertCompanies(d, env, { employers: [] });
   // Any IT vacancy in India teaches the company's name (a staffing firm and a job abroad do not).
   assert.deepEqual(result, { learned: 5, tried: 5, found: 2, onSystems: 1 });
   const companies = d.sql.prepare("SELECT name, website, careers_url, source FROM companies ORDER BY name").all();
@@ -313,7 +313,7 @@ test("company names from IT job alerts are looked up once: hiring-system account
       ["senior only", "not-found"], ["unified mentor", "not-found"]]);
   // Each name is tried once.
   const before = tried.length;
-  assert.deepEqual(await findAlertCompanies(d, env), { learned: 0, tried: 0, found: 0, onSystems: 0 });
+  assert.deepEqual(await findAlertCompanies(d, env, { employers: [] }), { learned: 0, tried: 0, found: 0, onSystems: 0 });
   assert.equal(tried.length, before);
 });
 

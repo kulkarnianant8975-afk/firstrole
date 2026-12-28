@@ -1,5 +1,7 @@
 export const POLICY_VERSION = "strict-fresher-2";
 export const MAX_AGE = 24 * 60 * 60 * 1000;
+// The tracks the owner cares about most: their leads, companies and page reads go first.
+export const PRIORITY_TRACKS = ["Data Science", "Data Analyst"];
 export const TRACKS = [
   "Java Developer",
   "Python Developer",
@@ -51,12 +53,33 @@ const softwareTitle =
 const softwareWord = /software|developer|programmer|\bsde\b|backend|back.end|full.?stack|\bweb\b|application/;
 const computerWork =
   /\b(?:software|computer science|information technology|programming|coding|developer|java|python|sql|cse|mca|bca)\b|\bb\.?\s?(?:tech|e)\.?\s*\(?(?:cs|cse|it)\b/;
-// AI and ML engineering, data engineering and BI titles belong to the data tracks.
+// The two data tracks are the owner's first priority (PRIORITY_TRACKS), so their
+// titles are read widely. Data Science: data scientists, AI and ML engineering,
+// data engineering. Data Analyst: analysis, BI, reporting and SQL work.
 // "AI Security Engineer" and "AI Product ..." are not; neither is "Data Network Engineer".
 const aiTitle =
-  /\b(?:ai|ml|ai\s*\/\s*ml|ml\s*\/\s*ai|gen\s*ai|generative\s+ai|artificial\s+intelligence|deep\s+learning|nlp|llm|computer\s+vision|mlops)\s+(?:engineer|developer|trainee|associate)\b/;
+  /\b(?:ai|ml|ai\s*\/\s*ml|ml\s*\/\s*ai|gen\s*ai|generative\s+ai|artificial\s+intelligence|deep\s+learning|nlp|llm|computer\s+vision|mlops)\s+(?:engineer|developer|trainee|associate|scientist|researcher|analyst|programmer)\b|\bprompt\s+engineer\b/;
+// "Decision Scientist" is the entry title at analytics firms such as Mu Sigma.
+const dataScienceTitle = /data\s*(?:scientist|science)|machine learning|\b(?:decision|applied)\s+scientist\b/;
 const dataEngineerTitle = /\b(?:big\s+)?data\s+engineer(?:ing)?\b(?!\s*(?:team\s+)?(?:lead|manager))|\bbig\s+data\s+developer\b/;
-const biTitle = /\bpower\s*bi\b|\btableau\b|\bbi\s+(?:developer|analyst|engineer)\b|\bbusiness\s+data\s+analyst\b/;
+// ETL, warehouse and Spark work is data engineering unless the title is another stack's ("Java ETL Developer").
+const dataPlatformTitle = /\b(?:etl|data\s*warehouse|dwh|databricks|snowflake|pyspark|spark|hadoop)\s+(?:developer|engineer)\b/;
+const namesAppStack = /\b(?:java|php|react|angular|node(?:\.?js)?|android|ios|full.?stack|c#)\b|\.net\b/;
+const biTitle =
+  /\bpower\s*bi\b|\btableau\b|\bqlik(?:view|sense)?\b|\blooker\b|\b(?:msbi|ssis|ssrs|ssas)\b|\bbi\s+(?:developer|analyst|engineer)\b|\bbusiness\s+data\s+analyst\b/;
+// "Data Analytics Trainee", "Analytics Associate", "Trainee - Analytics", "Reporting
+// Analyst", "Statistical Programmer".
+const dataAnalystTitle =
+  /data\s*analy(?:st|tics)|business intelligence|\banalytics\s+(?:analyst|engineer|associate|trainee|developer|fresher)\b|\b(?:trainee|associate|junior|jr\.?|graduate|fresher)\s*[-–,:]?\s*analytics\b|\b(?:reporting|insights?|product|database)\s+analyst\b|\bstatistic(?:ian|al\s+(?:analyst|programmer))\b/;
+// SQL and database development is analyst work unless the title names another stack ("Java/SQL Developer").
+const sqlTitle = /\b(?:pl\s*\/?\s*)?sql(?:\s+server)?\s+developer\b|\bdatabase\s+developer\b|\bsql\s+analyst\b/;
+const namesAnotherStack = /\b(?:java|python|php|react|angular|node(?:\.?js)?|android|ios|full.?stack|web|software|c#|erp|sap|oracle\s+(?:ebs|apps|fusion))\b|\.net\b/;
+// An "Analyst" (or MIS) title is a data job when the work is done with data tools.
+// Two different tools must be named; these kinds of analyst are other work.
+const otherAnalyst =
+  /\b(?:programmer|systems?|technical|application|apps?|support|service|help\s?desk|security|soc|cyber|network|financial|finance|credit|equity|investment|compliance|quality|qa|test|hr|oracle|sap|salesforce|malware|threat|fraud|aml|kyc|claims|process|legal|tax|audit|accounts?)\b/;
+const dataTools = [/\bsql\b/, /\bexcel\b/, /\bpower\s*bi\b/, /\btableau\b/, /\bpython\b/, /\bdashboards?\b/, /\bdata\s+(?:analysis|analytics|visuali[sz]ation|cleaning|modell?ing)\b/, /\bstatistic\w*\b/, /\breports?\b|\breporting\b/];
+const usesDataTools = (text) => dataTools.filter((tool) => tool.test(text)).length >= 2;
 // Our other stacks, by title. A role word is needed so "React course" is not a job.
 const roleWord = /developer|engineer|programmer|fresher|trainee|associate|graduate|intern/;
 const dotnetTitle = /(?:^|[^a-z])(?:\.net|dotnet|asp\.net|c#)(?![a-z])/;
@@ -72,15 +95,18 @@ export function roleFor(title, description = "") {
   const s = title.toLowerCase(),
     d = description.toLowerCase();
   if (notTrackWork.test(s)) return null;
-  if (/data\s*(scientist|science)|machine learning/.test(s) || aiTitle.test(s) || dataEngineerTitle.test(s))
+  if (dataScienceTitle.test(s) || aiTitle.test(s) || dataEngineerTitle.test(s) || (dataPlatformTitle.test(s) && !namesAppStack.test(s)))
     return "Data Science";
-  if (/data\s*analyst|business intelligence|analytics analyst/.test(s) || biTitle.test(s))
+  if (dataAnalystTitle.test(s) || biTitle.test(s) || (sqlTitle.test(s) && !namesAnotherStack.test(s)))
     return "Data Analyst";
   // "Associate Business Analyst" is a data job when the work is SQL, Excel or BI.
   if (/\bbusiness\s+analyst\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|data analysis)\b/.test(d))
     return "Data Analyst";
   // "Junior Analyst – Data Process": an analyst title whose work is data tools.
   if (/\banalyst\b/.test(s) && /\bdata\b/.test(s) && /\b(?:sql|excel|power\s*bi|tableau|python|dashboards?|reports?)\b/.test(d))
+    return "Data Analyst";
+  // "Analyst", "Research Analyst", "MIS Executive": data work when two data tools are named.
+  if ((/\banalyst\b/.test(s) || /\bmis\b/.test(s)) && !otherAnalyst.test(s) && usesDataTools(d))
     return "Data Analyst";
   if (testingTitle.test(s) && !/\b(?:manufactur|automotive|mechanical|civil|electrical|pharma|food|textile|chemical|lab)\w*/.test(s) &&
       (/software|qa\b|sdet|manual|automation|selenium|web|app/.test(s) || softwareTesting.test(d)))
@@ -143,7 +169,7 @@ export function paymentDemand(text = "") {
 // Each phrase must state fresher eligibility on its own. Bare mentions such as
 // "new graduates" or "for freshers" also appear in senior and negated text.
 const zero =
-  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)|experience(?:\s+required)?\s*[:\-–]?\s*0\s*(?:[-–—]|to)\s*1(?!\d|\.\d))\b/i;
+  /\b(?:freshers?\s+(?:are\s+)?(?:welcome|eligible|can apply|may apply)|(?:open to|ideal for|suitable for)\s+(?:freshers?|(?:fresh|recent|new)\s+graduates?)|fresher\s+candidates?|experience\s*:\s*freshers?(?!\s*(?:\/|or\b|and\b))\b|(?:looking for|seeking|hiring)\s+(?:[\w-]+\s+){0,6}(?:freshers|(?:fresh|recent)\s+graduates?)(?:\s+to join)?|if you are a recent graduate or in your final year|(?:fresh|recent|new)\s+graduates?\s+(?:or\s+[^.]{0,70}?\s+)?(?:are\s+)?(?:welcome|eligible|encouraged\s+to\s+apply|can\s+apply|may\s+apply)|graduate\s+(?:engineer\s+)?trainee|campus\s+(?:hire|hiring|drive|placement)|off[- ]campus\s+(?:hiring|drive)|202[4-7]\s*(?:batch|pass[- ]?outs?|graduates)|no\s+(?:prior\s+|professional\s+|work\s+)?experience\s+(?:is\s+)?(?:required|necessary|needed|mandatory)|zero\s+(?:years?\s+(?:of\s+)?)?(?:professional\s+|work\s+)?experience|0\s*(?:years?|yrs?)(?:\s+of)?\s*(?:(?:professional|work|industry)\s+)?experience|0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)|experience(?:\s+required)?\s*[:\-–]?\s*0\s*(?:[-–—]|to)\s*1(?!\d|\.\d))\b/i;
 // Accept unambiguous calendar dates from official listing text only.
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const MONTH = String.raw`(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
@@ -240,8 +266,15 @@ export const indiaDateDaysAgo = (days, now = Date.now()) =>
 // Wider ranges (0–3 years and up) stay held.
 const zeroToOne = /\b0\s*(?:[-–—]|to)\s*1\s*(?:years?|yrs?)\b/gi;
 const zeroToTwo = /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/gi;
+// An upper limit on experience with no lower one takes freshers too: "up to 2
+// years of experience", "less than 1 year of relevant experience". The word
+// experience must follow, so "probation of up to 1 year" does not count.
+const AT_MOST = String.raw`(?:up\s*to|less\s+than|under|below|at\s+most|not\s+more\s+than|max(?:imum)?(?:\s+of)?)`;
+const atMostOne = new RegExp(String.raw`\b${AT_MOST}\s*(?:1|one)\s*(?:years?|yrs?)(?:\s+of)?\s+(?:[\w-]+\s+){0,2}?experience\b`, "i");
+const atMostTwo = new RegExp(String.raw`\b${AT_MOST}\s*(?:2|two)\s*(?:years?|yrs?)(?:\s+of)?\s+(?:[\w-]+\s+){0,2}?experience\b`, "i");
 export function experienceBand(text = "") {
-  return /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/i.test(plain(text)) ? "0-2" : null;
+  const t = plain(text);
+  return /\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b/i.test(t) || atMostTwo.test(t) ? "0-2" : null;
 }
 // The experience field a hiring system keeps apart from the description, as years:
 // "0-02 Years" → {min:0,max:2}, "Fresher" → {min:0,max:0}, "3+ yrs" → {min:3,max:null},
@@ -274,9 +307,10 @@ const years = (n) => `${Math.round(n * 10) / 10} ${n === 1 ? "year" : "years"}`;
 // A few words may come between ("6 months of relevant Software Testing training"),
 // but never a word that makes it work ("6 months of experience in training").
 const trainingMonths = /\b\d{1,2}\s*months?\s+(?:of\s+)?(?:(?!experience|work|working|professional|industry|job)[\w-]+\s+){0,4}?(?:training|coaching|course(?:work)?)\b/gi;
-// "Up to 1 year of experience" is the same as 0–1 years; "up to 2 years", 0–2.
-const upToOne = /\bup\s*to\s*(?:1|one)\s*(?:years?|yrs?)\b/gi;
-const upToTwo = /\bup\s*to\s*(?:2|two)\s*(?:years?|yrs?)\b/gi;
+// "Up to 1 year of experience" and "less than 1 year" are the same as 0–1 years;
+// "up to 2 years" and "less than 2 years", 0–2.
+const upToOne = new RegExp(String.raw`\b${AT_MOST}\s*(?:1|one)\s*(?:years?|yrs?)\b`, "gi");
+const upToTwo = new RegExp(String.raw`\b${AT_MOST}\s*(?:2|two)\s*(?:years?|yrs?)\b`, "gi");
 export function experienceConflict(text) {
   const t = text.replace(zeroToOne, " zerotoone ").replace(zeroToTwo, " zerototwo ")
     .replace(upToOne, " zerotoone ").replace(upToTwo, " zerototwo ").replace(trainingMonths, " training ");
@@ -562,7 +596,8 @@ export function assess(job, now = Date.now()) {
     (/^freshers?(?: only)?$/i.test(job.experienceRequirements || "") ? job.experienceRequirements : null) ||
     // A structured range of 0–1 or 0–2 years (or "Fresher") is explicit too.
     (range ? `Experience: ${String(job.experienceRequirements || `0–${range.max} years`).trim()}` : null) ||
-    (band ? t.match(/\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b[^.;]{0,60}/i)[0].trim() : null);
+    t.match(atMostOne)?.[0] ||
+    (band ? (t.match(/\b0\s*(?:[-–—]|to)\s*2\s*(?:years?|yrs?)\b[^.;]{0,60}/i) || t.match(atMostTwo))?.[0].trim() || null : null);
   if (!match)
     return {
       status: "review",

@@ -6,8 +6,8 @@
 // for IT companies in Indian cities, from company websites the research searches
 // come across, and from company names in job alerts.
 import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks, recruiterCompany,
-  MAX_POSTED_DAYS, carryOver, judged } from "./policy.mjs";
-import { jobObjects, postedOnlyAbroad } from "./lead-intake.mjs";
+  MAX_POSTED_DAYS, carryOver, judged, PRIORITY_TRACKS } from "./policy.mjs";
+import { jobObjects, postedOnlyAbroad, embeddedJobText } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
 import { recordSource } from "./collection.mjs";
@@ -19,6 +19,7 @@ import { sitemapPostings } from "./sitemap-jobs.mjs";
 import { tenantOf, kekaBoard, kekaOrganisation, zohoOrganisation, RateLimited } from "./hiring-systems.mjs";
 import { searchRefused, markSearchDown, searchDown, searchWorking } from "./search-status.mjs";
 import sitemapEmployers from "../config/sitemap-employers.json" with { type: "json" };
+import dataEmployers from "../config/data-employers.json" with { type: "json" };
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -44,6 +45,9 @@ const LOG_SIZE = 250;
 const CITIES = ["Pune", "Hyderabad", "Bengaluru", "Mumbai", "Nashik", "Aurangabad", "Nagpur", "Chennai", "Noida",
   "Gurugram", "Ahmedabad", "Indore", "Kolhapur", "Coimbatore", "Kochi", "Kolkata", "Jaipur", "Chandigarh"];
 const QUERIES = [
+  // The owner's priority tracks first.
+  (city) => `careers "freshers" "data analyst" ${city}`,
+  (city) => `"data science" OR "data analytics" company careers freshers ${city}`,
   (city) => `"current openings" freshers software company ${city}`,
   (city) => `careers "freshers" "python developer" ${city}`,
   (city) => `careers "freshers" "java developer" ${city}`,
@@ -174,13 +178,16 @@ export function aiCapForNewCompanies(env, now = Date.now()) {
 // found companies that were never read wait in line (queued) once their share of
 // the day's AI reads is used: fetching them would only end at "limit reached".
 async function dueOrdinary(db, { now, limit, newShareSpent }) {
-  const rows = (await db.prepare(`SELECT id, source, website, careers_url, status, json_extract(payload,'$.confirmed') AS confirmed
+  const rows = (await db.prepare(`SELECT id, source, website, careers_url, status, json_extract(payload,'$.confirmed') AS confirmed,
+    json_extract(payload,'$.dataEmployer') AS dataEmployer
     FROM companies WHERE next_check_at<=? AND (careers_url IS NULL OR careers_url NOT LIKE ?) ORDER BY next_check_at ASC`)
     .bind(now, kekaAddress).all()).results;
   const known = [], found = [];
   for (const row of rows) (employerConfirmed(row, { confirmed: row.confirmed }) ? known : found).push(row);
   const unread = (row) => ["new", "waiting"].includes(row.status);
-  const taken = [...known, ...(newShareSpent ? found.filter((row) => !unread(row)) : found)].slice(0, limit);
+  // Within each group, companies seen hiring in the priority tracks go first.
+  const priorityFirst = (list) => [...list.filter((row) => row.dataEmployer), ...list.filter((row) => !row.dataEmployer)];
+  const taken = [...priorityFirst(known), ...priorityFirst(newShareSpent ? found.filter((row) => !unread(row)) : found)].slice(0, limit);
   const companies = [];
   for (const { id } of taken) companies.push(await db.prepare("SELECT * FROM companies WHERE id=?").bind(id).first());
   return { companies: companies.filter(Boolean), queued: newShareSpent ? found.filter(unread).length : 0 };
@@ -602,7 +609,19 @@ export async function hiringSystemAccount(name, env = {}) {
 // company hiring developers this week often hires freshers next month. Each name
 // is looked up once, with no paid search: first its account on a hiring system
 // (Keka, Zoho Recruit), then likely website addresses.
-export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30, budgetMs = 8 * 60_000 } = {}) {
+export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30, budgetMs = 8 * 60_000, employers = dataEmployers } = {}) {
+  const nameKey = (name) => nameWords(name).filter((word) => !nameNoise.has(word)).join(" ");
+  // Looked up first: companies on the starter list of data and analytics employers
+  // (config/data-employers.json), and names seen with a vacancy in the priority tracks.
+  const priority = new Set(), listed = new Map();
+  for (const employer of employers) {
+    const key = nameKey(employer.name);
+    if (!key) continue;
+    priority.add(key);
+    listed.set(key, validHTTPS(employer.website) ? employer.website : null);
+    await db.prepare(`INSERT INTO company_names (key,name,first_seen_at,last_seen_at,status,website,tried_at)
+      VALUES (?,?,?,?,'new',NULL,0) ON CONFLICT(key) DO NOTHING`).bind(key, String(employer.name).slice(0, 120), now, now).run();
+  }
   const rows = (await db.prepare(`SELECT payload FROM jobs WHERE checked_at>?
     AND json_extract(payload,'$.sourceKind')='job-alert-email' ORDER BY checked_at DESC LIMIT 8000`)
     .bind(now - 7 * DAY).all()).results;
@@ -613,19 +632,25 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
     const name = String(lead.company || "").trim();
     if (!name || name.length > 80 || agencyName.test(name) || recruiterCompany.test(name) ||
         outsideTracks(lead.title || "") || !indiaPlace.test(lead.location || "")) continue;
-    const key = nameWords(name).filter((word) => !nameNoise.has(word)).join(" ");
+    const key = nameKey(name);
     if (!key) continue;
+    if (PRIORITY_TRACKS.includes(roleFor(lead.title || "", lead.description || ""))) priority.add(key);
     await db.prepare(`INSERT INTO company_names (key,name,first_seen_at,last_seen_at,status,website,tried_at)
       VALUES (?,?,?,?,'new',NULL,0) ON CONFLICT(key) DO UPDATE SET last_seen_at=MAX(company_names.last_seen_at,excluded.last_seen_at)`)
       .bind(key, name.slice(0, 120), now, now).run();
   }
   const learned = (await count()) - before;
-  const due = (await db.prepare("SELECT * FROM company_names WHERE status='new' ORDER BY last_seen_at DESC LIMIT ?")
-    .bind(limit).all()).results;
+  // A company found earlier and now seen with a vacancy in the priority tracks is marked, so it is read first.
+  const marked = new Set((await db.prepare("SELECT website FROM companies WHERE json_extract(payload,'$.dataEmployer') IS NOT NULL").all())
+    .results.map((row) => row.website));
+  for (const row of (await db.prepare("SELECT key, website FROM company_names WHERE status='found' AND website IS NOT NULL").all()).results)
+    if (priority.has(row.key) && !marked.has(row.website)) await markDataEmployer(db, row.website);
+  const due = (await db.prepare("SELECT * FROM company_names WHERE status='new' ORDER BY last_seen_at DESC").all()).results
+    .sort((a, b) => priority.has(b.key) - priority.has(a.key)).slice(0, limit);
   if (!due.length) return { learned, tried: 0, found: 0, onSystems: 0 };
   const known = (await db.prepare("SELECT website FROM companies").bind().all()).results.map((row) => row.website);
   const started = Date.now();
-  let tried = 0, found = 0, onSystems = 0, deferred = 0;
+  let tried = 0, found = 0, onSystems = 0, deferred = 0, priorityTracks = 0;
   for (const entry of due) {
     if (Date.now() - started > budgetMs) break;
     let website = known.find((site) => isEmployerPage(site, entry.name)) || null;
@@ -642,7 +667,9 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
       }
     }
     tried++;
-    for (const address of website || account ? [] : guessAddresses(entry.name)) {
+    if (priority.has(entry.key)) priorityTracks++;
+    // A company on the starter list is tried at the address the list gives first.
+    for (const address of website || account ? [] : [listed.get(entry.key), ...guessAddresses(entry.name)].filter(Boolean)) {
       try {
         const page = await readPublicPage(address, env, { render: "never" });
         if (!homePageMatches(page.html, entry.name)) continue;
@@ -654,16 +681,18 @@ export async function findAlertCompanies(db, env, { now = Date.now(), limit = 30
         /* No site at this address, or it refuses automated reading. */
       }
     }
+    const source = listed.has(entry.key) ? "list" : "alert";
     if (account) {
       onSystems++;
       website = account.website;
-      await addCompany(db, { name: account.name, website: account.website, careersUrl: account.careersUrl, source: "alert" });
-    } else if (website) await addCompany(db, { name: entry.name, website, source: "alert" });
+      await addCompany(db, { name: account.name, website: account.website, careersUrl: account.careersUrl, source });
+    } else if (website) await addCompany(db, { name: entry.name, website, source });
     if (website) found++;
+    if (website && priority.has(entry.key)) await markDataEmployer(db, account?.careersUrl || website);
     await db.prepare("UPDATE company_names SET status=?,website=?,tried_at=? WHERE key=?")
       .bind(website ? "found" : "not-found", website, now, entry.key).run();
   }
-  return { learned, tried, found, onSystems, ...(deferred ? { deferred } : {}) };
+  return { learned, tried, found, onSystems, ...(priorityTracks ? { priorityTracks } : {}), ...(deferred ? { deferred } : {}) };
 }
 
 // Job pages linked from a careers page: links named like a job in our tracks come
@@ -806,7 +835,10 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
   // Staff may publish this company's LinkedIn jobs with the LinkedIn link.
   const linkedinLink = linkedinApplyLinks(careers.html, careers.url)[0];
   const linkedin = linkedinLink ? { link: linkedinLink, page: careers.url } : null;
-  const pageHash = await digest(`${READER_VERSION}\n${text}`);
+  // Jobs a hiring system keeps as data on the page (Zoho Recruit) are part of what
+  // can change, though they are not in the page's words.
+  const embedded = embeddedJobText(careers.html);
+  const pageHash = await digest(`${READER_VERSION}\n${text}${embedded ? "\n" + embedded : ""}`);
   // force: the company was confirmed while jobs of an unchanged page were held for it.
   if (saved.pageHash === pageHash && saved.complete && !force)
     return { unchanged: true, careersUrl: careers.url, name, linkedin };
@@ -825,11 +857,22 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
   };
   // Several vacancies on one page each get their own address on that page.
   const onPage = (page, posting) => `${page.url.split("#")[0]}#${slug(posting.title)}`;
-  for (const posting of jobObjects(careers.html)) take(posting, careers, onPage(careers, posting));
-  if (!found.length) {
+  // Zoho Recruit's list gives each vacancy's title and place but no description:
+  // such an entry is read on the vacancy's own page, like a linked job page.
+  const thin = [];
+  for (const posting of jobObjects(careers.html)) {
+    const own = plain(posting.description || "") ? null : zohoJobPage(careers.url, posting);
+    if (!own) take(posting, careers, onPage(careers, posting));
+    else if (plainlyAbroad(posting)) abroad.push({ url: own, title: posting.title });
+    // One vacancy listed once for each city is read once.
+    else if (roleFor(posting.title) && !thin.some((link) => link.label === posting.title))
+      thin.push({ url: own, label: posting.title, identifier: String(posting.identifier) });
+    else if (!roleFor(posting.title)) others.push({ url: own, title: posting.title });
+  }
+  if (!found.length || thin.length) {
     const known = new Map((saved.log || []).map((entry) => [entry.url, entry]));
     let read = 0;
-    for (const link of detailLinks(careers.html, careers.url)) {
+    for (const link of thin.length ? thin : detailLinks(careers.html, careers.url)) {
       const before = known.get(link.url);
       if (before?.result && now - before.at < REREAD_AFTER) {
         goodBefore ||= before.tone === "good";
@@ -843,8 +886,9 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
       try {
         await pause(env.FIRSTROLE_PAGE_PAUSE_MS === undefined ? 800 : Number(env.FIRSTROLE_PAGE_PAUSE_MS));
         const page = await readPublicPage(link.url, env);
-        const postings = jobObjects(page.html);
-        for (const posting of postings) take(posting, page, page.url);
+        // A Zoho job page may also carry the list: only its own vacancy is taken, under its own address.
+        const postings = jobObjects(page.html).filter((posting) => !link.identifier || String(posting.identifier) === link.identifier);
+        for (const posting of postings) take(posting, page, link.identifier ? link.url : page.url);
         if (postings.length) continue;
         // No structured data: the AI reads the page, but only for a job in our tracks.
         const title = roleFor(link.label) ? link.label : roleFor(heading(page.html)) ? heading(page.html) : "";
@@ -875,6 +919,12 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
       : `${found.length} ${found.length === 1 ? "vacancy" : "vacancies"} in our tracks.${away}${seen}` +
         (linkedin ? " The page sends applicants to LinkedIn." : ""),
   };
+}
+
+// A Zoho Recruit vacancy's own page: /jobs/Careers/<id>/<title>. null for other pages.
+function zohoJobPage(listUrl, posting) {
+  if (!/zohorecruit\.|\/jobs\/Careers\b/i.test(listUrl) || !/^\d+$/.test(String(posting.identifier || ""))) return null;
+  return new URL(`/jobs/Careers/${posting.identifier}/${String(posting.title).replace(/[^A-Za-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, listUrl).href;
 }
 
 // True when the page itself places the job in another country: its structured
@@ -944,6 +994,20 @@ export async function mergeDuplicateCompanies(db, now = Date.now()) {
 }
 
 const kekaAddress = "https://%.keka.com/%";
+// What other parts of 1St-Role note on a company survives each rewrite of its
+// record: the agent's last visit, the employer confirmation, and that the company
+// hires in the priority tracks.
+const KEPT_NOTES = ["agentReadAt", "confirmed", "dataEmployer"];
+const keeping = (value) => KEPT_NOTES.reduce((sql, key) => `json_set(${sql},'$.${key}',json_extract(payload,'$.${key}'))`, value);
+
+// A company seen hiring in the priority tracks (a data role in a job alert, on its
+// careers page, or on the starter list) is looked up and read before the others.
+export async function markDataEmployer(db, url) {
+  const company = await companyOfPage(db, url);
+  if (!company) return false;
+  return Boolean((await db.prepare("UPDATE companies SET payload=json_set(payload,'$.dataEmployer',1) WHERE id=? AND json_extract(payload,'$.dataEmployer') IS NULL")
+    .bind(company.id).run()).meta.changes);
+}
 
 // limit: ordinary careers pages per run (each can take many page reads).
 // systemLimit: companies on a hiring system per run (one plain request each).
@@ -1020,8 +1084,7 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       // Same page as at the last full read: nothing new to read.
       counts.unchanged++;
       const { linkedin: _, ...rest } = saved;
-      await db.prepare(`UPDATE companies SET name=?,checked_at=?,next_check_at=?,
-        payload=json_set(json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')),'$.confirmed',json_extract(payload,'$.confirmed')) WHERE id=?`)
+      await db.prepare(`UPDATE companies SET name=?,checked_at=?,next_check_at=?, payload=${keeping("?")} WHERE id=?`)
         .bind(name, Date.now(), now + (RECHECK[company.status] || DAY),
           JSON.stringify({ ...rest, ...(result.linkedin ? { linkedin: result.linkedin } : {}), unchangedSince: saved.unchangedSince || now }),
           company.id).run();
@@ -1140,9 +1203,14 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     }
     for (const { posting: found, page, url } of result.postings) {
       let posting = found;
-      if (postedTooLongAgo({ postedDate: posting.datePosted }, env, now)) {
+      // A hiring system's own page gives the exact day a vacancy opened (Zoho Recruit,
+      // like Keka), so anything inside the 30 days students are shown counts; other
+      // pages keep the short window for new jobs.
+      const exactDay = hiringSystemHost.test(new URL(page.url).hostname) && posting.datePosted;
+      if (exactDay ? today - Date.parse(String(posting.datePosted).slice(0, 10)) > MAX_POSTED_DAYS * DAY
+        : postedTooLongAgo({ postedDate: posting.datePosted }, env, now)) {
         counts.old++;
-        mark(url, posting, old(posting), "muted");
+        mark(url, posting, exactDay ? `Posted ${String(posting.datePosted).slice(0, 10)}, more than ${MAX_POSTED_DAYS} days ago` : old(posting), "muted");
         continue;
       }
       const verdict = judgePosting(posting, page.url, name);
@@ -1206,6 +1274,9 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     }
     counts.jobs += jobs;
     if (waitingJobs) counts.toConfirm++;
+    // A company whose own page lists a vacancy in the priority tracks is read first from now on.
+    const dataRoles = (result.boardJobs || []).some((job) => PRIORITY_TRACKS.includes(job.track)) ||
+      result.postings.some(({ posting }) => PRIORITY_TRACKS.includes(roleFor(posting.title || "", plain(posting.description || ""))));
     if (result.status === "error") counts.errors++;
     for (const entry of log)
       if (!entry.result) Object.assign(entry, { result: "Not one of our tracks", tone: "muted" });
@@ -1214,12 +1285,14 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     const empty = result.status === "no-jobs" ? (saved.empty || 0) + 1 : 0;
     const wait = result.nextCheckIn ?? (empty >= QUIET_AFTER ? SYSTEM_RECHECK.quiet : RECHECK[result.status] ?? DAY);
     await db.prepare(`UPDATE companies SET name=?,status=?,careers_url=COALESCE(?,careers_url),checked_at=?,next_check_at=?,
-      payload=json_set(json_set(?,'$.agentReadAt',json_extract(payload,'$.agentReadAt')),'$.confirmed',json_extract(payload,'$.confirmed')) WHERE id=?`)
+      payload=${keeping("?")} WHERE id=?`)
       .bind(name, result.status, result.careersUrl || null, Date.now(), now + wait,
         JSON.stringify({ ...result.keep, jobs, empty, note: result.note || null,
           ...(others.size ? { otherEmployers: [...others].slice(0, 10) } : {}),
           log: [...log, ...earlier].slice(0, LOG_SIZE) }),
         company.id).run();
+    if (dataRoles && !saved.dataEmployer)
+      await db.prepare("UPDATE companies SET payload=json_set(payload,'$.dataEmployer',1) WHERE id=?").bind(company.id).run();
   }
   return counts;
 }

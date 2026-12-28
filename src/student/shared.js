@@ -7,7 +7,8 @@ export const STAGES = [
 ];
 export const stageLabel = Object.fromEntries(STAGES);
 
-export const TRACKS = ["Java Developer", "Python Developer", "Data Science", "Data Analyst", "Software Engineer",
+// Data Science and Data Analyst are the owner's main priority, so students see them first.
+export const TRACKS = ["Data Science", "Data Analyst", "Java Developer", "Python Developer", "Software Engineer",
   ".NET Developer", "Web Developer", "Software Tester"];
 
 // Same rule as trackFits in server/policy.mjs: developer students also see
