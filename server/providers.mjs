@@ -545,6 +545,10 @@ export function parseATSUrl(rawUrl) {
 }
 
 export async function inspectATSRequisition(provider, board, id, companyName, careerUrl) {
+  if (provider === "oracle") {
+    const { inspectOracle } = await import("./oracle-hcm.mjs");
+    return inspectOracle(board, id, companyName, careerUrl);
+  }
   const c = {
     company: companyName || board,
     provider,

@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { visible, assess, TRACKS, PRIORITY_TRACKS } from "../server/policy.mjs";
+import { visible, assess, TRACKS, PRIORITY_TRACKS, WIDER_BANDS } from "../server/policy.mjs";
 import { agentLeads } from "../server/agent-tools.mjs";
 import { adminEmails } from "../server/registrations.mjs";
 import { searchUsage } from "../server/search-budget.mjs";
@@ -24,7 +24,7 @@ export async function healthNumbers(db, env, { dbPath, now = Date.now() } = {}) 
   // The owner's priority tracks are listed first.
   const byTrack = Object.fromEntries([...PRIORITY_TRACKS, ...TRACKS.filter((track) => !PRIORITY_TRACKS.includes(track))]
     .map((track) => [track, live.filter((job) => job.track === track).length]));
-  const wider = live.filter((job) => assess(job, now).experienceBand === "0-2").length;
+  const wider = live.filter((job) => WIDER_BANDS.includes(assess(job, now).experienceBand)).length;
   // Jobs that went live for the first time in the last 24 hours, and who found them.
   const fresh = (await db.prepare(`SELECT d.job_id, MIN(d.checked_at) AS at FROM job_decisions d WHERE d.status='verified'
     GROUP BY d.job_id HAVING MIN(d.checked_at)>=?`).bind(now - DAY).all()).results;
@@ -127,7 +127,7 @@ function render(today, yesterday, problems, site) {
   const lines = [
     problems.length ? `Needs attention:\n${problems.map((p) => "• " + p).join("\n")}` : "Everything looks fine.",
     "",
-    `Live jobs: ${today.live}${change}, of which ${today.wider} are marked 0–2 years.`,
+    `Live jobs: ${today.live}${change}, of which ${today.wider} are marked 0–2 or 0–3 years.`,
     tracks.join(" · "),
     ...(today.priority ? [`Priority tracks (${today.priority.tracks.join(", ")}): ${today.priority.live} live, ${today.priority.newLive} new in the last 24 hours. ` +
       `${today.priority.held} more were read from company pages this week and held; ${today.priority.leads} leads are waiting for the research agent.`] : []),

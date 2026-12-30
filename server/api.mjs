@@ -833,7 +833,9 @@ export async function handleAPI(request, env) {
         c = registry(env).find(
           (c) => c.provider === old.provider && (c.board === old.board || (c.provider === "official-html" && c.careerUrl === old.careerUrl)),
         );
-      if (!c && old.provider !== "official-page")
+      // A job read from an employer's Oracle careers site is re-read there.
+      const viaSystem = !c && old.provider === "oracle" && old.board && old.requisitionId;
+      if (!c && old.provider !== "official-page" && !viaSystem)
         throw err(
           "This search lead needs an approved employer-to-ATS mapping. Add the employer in Connections, then run the search again.",
           409,
@@ -845,6 +847,7 @@ export async function handleAPI(request, env) {
       try {
         fresh = old.provider === "official-page"
           ? await recheckOfficialPage(old, env)
+          : viaSystem ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
           : await inspectOne(c, old.requisitionId);
       } catch (e) {
         await replaceJob(db, {

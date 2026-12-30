@@ -139,7 +139,8 @@ function matchesPreferences(job, preferences) {
 }
 const staffChecked = (job) => job.reviewTier === "staff-checked";
 const experienceLabel = (job) =>
-  job.experienceBand === "0-2" ? "Fresher / 0–2 Yrs"
+  job.experienceBand === "0-3" ? "Fresher / 0–3 Yrs"
+    : job.experienceBand === "0-2" ? "Fresher / 0–2 Yrs"
     : staffChecked(job) || /\b0\s*(?:[-–—]|to)\s*1\b/.test(job.quote || "") ? "Fresher / 0–1 Yrs" : "0 Yrs";
 // A lead found on LinkedIn: only these can use the LinkedIn route.
 const linkedInLead = (job) => {
@@ -1874,7 +1875,7 @@ function App() {
                 <div className="setting-row">
                   <div>
                     <b>Experience requirement</b>
-                    <p>Mixed 0–1 and 0–2 year ranges stay in review</p>
+                    <p>0, 0–1, 0–2 and 0–3 years are shown (0–2 and 0–3 marked); wider ranges stay in review</p>
                   </div>
                   <span className="setting-lock">
                     <Lock size={14} /> Strictly fresher · 0 years

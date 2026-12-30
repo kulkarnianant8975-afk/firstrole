@@ -6,7 +6,7 @@
 // for IT companies in Indian cities, from company websites the research searches
 // come across, and from company names in job alerts.
 import { assess, keepFullTime, digest, plain, roleFor, validHTTPS, postedTooLongAgo, newJobDays, indiaPlace, outsideTracks, recruiterCompany,
-  MAX_POSTED_DAYS, carryOver, judged, PRIORITY_TRACKS } from "./policy.mjs";
+  MAX_POSTED_DAYS, carryOver, judged, PRIORITY_TRACKS, heldOnlyForFullTime } from "./policy.mjs";
 import { jobObjects, postedOnlyAbroad, embeddedJobText } from "./lead-intake.mjs";
 import { detectATS } from "./sheet-intake.mjs";
 import { isCourseSite, discoverCompany } from "./providers.mjs";
@@ -17,6 +17,7 @@ import { judgePosting, officialJob, aiPosting, companyTokens, titlesMatch, isEmp
 import { aiConfigured, aiAvailable, extractJobs, QuotaError } from "./ai-reader.mjs";
 import { sitemapPostings } from "./sitemap-jobs.mjs";
 import { tenantOf, kekaBoard, kekaOrganisation, zohoOrganisation, RateLimited } from "./hiring-systems.mjs";
+import { oracleSiteOf, oracleBoard } from "./oracle-hcm.mjs";
 import { searchRefused, markSearchDown, searchDown, searchWorking } from "./search-status.mjs";
 import sitemapEmployers from "../config/sitemap-employers.json" with { type: "json" };
 import dataEmployers from "../config/data-employers.json" with { type: "json" };
@@ -72,7 +73,7 @@ const jobBoardName =
 // Hiring systems companies use for their careers pages. A link to one from the
 // company's own site is the company's careers page.
 const hiringSystemHost =
-  /(?:^|\.)(?:keka\.com|zohorecruit\.(?:com|in|eu)|darwinbox\.in|freshteam\.com|recruitee\.com|breezy\.hr|bamboohr\.com|turbohire\.co|teamtailor\.com|personio\.(?:de|com)|workable\.com|lever\.co|greenhouse\.io|ashbyhq\.com|smartrecruiters\.com|myworkdayjobs\.com|successfactors\.(?:com|eu)|icims\.com|jobvite\.com|taleo\.net|eightfold\.ai|phenompeople\.com)$/i;
+  /(?:^|\.)(?:keka\.com|zohorecruit\.(?:com|in|eu)|darwinbox\.in|freshteam\.com|recruitee\.com|breezy\.hr|bamboohr\.com|turbohire\.co|teamtailor\.com|personio\.(?:de|com)|workable\.com|lever\.co|greenhouse\.io|ashbyhq\.com|smartrecruiters\.com|oraclecloud\.com|myworkdayjobs\.com|successfactors\.(?:com|eu)|icims\.com|jobvite\.com|taleo\.net|eightfold\.ai|phenompeople\.com)$/i;
 // Big employers' hiring systems list hundreds of jobs and change every day. Reading
 // the whole list with the AI would use the day's budget on senior roles; the
 // research agent looks those jobs up one by one instead.
@@ -261,7 +262,10 @@ export async function companiesToConfirm(db, now = Date.now()) {
     if (!job.companyId) continue;
     // Evidence age is ignored: confirming re-reads the page.
     const current = { ...job, checkedAt: now, staffReviewed: false };
-    if (!assess(current, now).eligibleForApproval && !assess({ ...current, independentCheck: true }, now).eligibleForApproval) continue;
+    // A job that would still need its full-time confirmation counts too: the
+    // research agent sees those only once the company is confirmed.
+    if (!assess(current, now).eligibleForApproval && !assess({ ...current, independentCheck: true }, now).eligibleForApproval &&
+        !heldOnlyForFullTime({ ...current, independentCheck: true, status: "review" }, now)) continue;
     if (!byCompany.has(job.companyId)) byCompany.set(job.companyId, []);
     byCompany.get(job.companyId).push({ job_id: row.id, title: job.title, url: job.officialUrl, heldSince: job.firstFoundAt || row.checked_at });
   }
@@ -773,6 +777,25 @@ async function readKeka(company, tenant, saved, env, now) {
   };
 }
 
+// A company whose careers site runs on Oracle Recruiting Cloud (EXL, eClerx): its
+// list of the last 30 days, with the employer's posting day and experience field.
+// No browser, no AI. `careersUrl` stays the company's own careers page when that
+// is where the Oracle site was found.
+async function readOracle(company, site, saved, env, now, careersUrl) {
+  const board = await oracleBoard({ company: company.name, board: site.board, careerUrl: careersUrl || site.careersUrl }, env,
+    { seen: saved.oracle?.seen || {}, now });
+  const fresh = board.jobs.filter((job) => job.status === "verified" || job.eligibleForApproval).length;
+  const kept = board.jobs.filter((job) => job.status !== "rejected");
+  return {
+    status: kept.length ? "ok" : "no-jobs", careersUrl: careersUrl || site.careersUrl, postings: [], boardJobs: board.jobs, name: company.name,
+    keep: { structured: "oracle", oracle: { board: site.board, seen: board.seen }, fresh },
+    // More vacancies than one run opens: come back next hour for the rest.
+    nextCheckIn: board.more ? HOUR : fresh ? SYSTEM_RECHECK.fresh : kept.length ? SYSTEM_RECHECK.ok : SYSTEM_RECHECK["no-jobs"],
+    note: `Oracle careers site: ${board.india} India vacancies in the last 30 days, ${board.candidates} with a title that could be ours; ` +
+      `${board.opened} opened this time, ${kept.length} kept` + (board.more ? "; more are opened next hour." : "."),
+  };
+}
+
 // Reads one company's careers page and the job pages it links to. Returns the
 // in-track postings found, each with the page it came from, and the other
 // vacancies seen.
@@ -794,6 +817,8 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
   }
   const tenant = tenantOf(company.careers_url || "") || tenantOf(company.website);
   if (tenant?.system === "keka") return readKeka(company, tenant, saved, env, now);
+  const oracleOwn = oracleSiteOf(company.careers_url || "");
+  if (oracleOwn) return readOracle(company, oracleOwn, saved, env, now, null);
   let careersUrl = company.careers_url;
   let home = null;
   if (!careersUrl) {
@@ -833,6 +858,9 @@ async function readCareers(company, env, spend, now, { force = false } = {}) {
   if (signs)
     return { status: "not-employer", careersUrl: careers.url, postings: [], name, nextCheckIn: 3650 * DAY,
       note: `This is a job site, not an employer: ${signs.join("; ")}.` };
+  // An Oracle careers site linked from the company's own careers page is theirs.
+  const oracle = oracleSiteOf(careers.html);
+  if (oracle) return readOracle({ ...company, name }, oracle, saved, env, now, careers.url);
   // A job board linked from the company's own careers page is theirs, and its
   // public feed gives complete, structured jobs at no cost.
   const ats = detectATS(careers.html, careers.url);
@@ -1118,19 +1146,19 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
     // Vacancies abroad are counted; a few are listed so staff can see what was left out.
     counts.blocked += (result.abroad || []).length;
     for (const other of (result.abroad || []).slice(0, 5)) mark(other.url, other, "Not shown: the job is outside India", "bad");
-    // Jobs from a hiring system's list. Keka gives the exact day each vacancy was
-    // published, so anything inside the 30 days students are shown counts; the
-    // other systems keep the short window for new jobs.
+    // Jobs from a hiring system's list. The system gives the exact day the employer
+    // published each vacancy, so anything inside the 30 days students are shown
+    // counts. A vacancy with no date keeps the short window for new jobs.
     const today = Date.parse(new Date(now + 330 * 60_000).toISOString().slice(0, 10));
     for (const listed of result.boardJobs || []) {
       const existing = await db.prepare("SELECT status, payload FROM jobs WHERE id=?").bind(listed.id).first();
       const before = existing ? JSON.parse(existing.payload) : null;
-      const tooOld = listed.provider === "keka"
-        ? Boolean(listed.postedDate) && today - Date.parse(listed.postedDate) > MAX_POSTED_DAYS * DAY
+      const tooOld = listed.postedDate && Number.isFinite(Date.parse(listed.postedDate))
+        ? today - Date.parse(listed.postedDate) > MAX_POSTED_DAYS * DAY
         : postedTooLongAgo(listed, env, now);
       if (tooOld && !existing) {
         counts.old++;
-        mark(listed.officialUrl, listed, old(listed), "muted");
+        mark(listed.officialUrl, listed, `Posted ${String(listed.postedDate).slice(0, 10)}, more than ${MAX_POSTED_DAYS} days ago`, "muted");
         continue;
       }
       // A vacancy the rules turn down outright (senior title, 1+ years) is noted
@@ -1153,8 +1181,11 @@ export async function checkCompanies(db, env, { limit = 40, systemLimit = 400, b
       // Stored: jobs that are or may soon be shown, and held jobs a person could
       // settle (a fresher-style title with no experience field). The rest (0–5
       // years, posted months ago) would only fill the review list.
+      // A job held only because its page never says full-time is one the research
+      // agent (or staff) can settle by reading it.
       const promising = job.status === "verified" || assess(open(job)).eligibleForApproval ||
-        assess({ ...open(job), independentCheck: true }).eligibleForApproval;
+        assess({ ...open(job), independentCheck: true }).eligibleForApproval ||
+        heldOnlyForFullTime({ ...open(job), independentCheck: true, status: "review" }, Date.now());
       if (job.employerUnconfirmed && promising) waitingJobs++;
       if (!existing && !promising && !(job.status === "review" && !job.experienceRange && fresherTitle.test(job.title))) {
         counts.heldNotStored++;

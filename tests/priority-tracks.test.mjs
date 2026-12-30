@@ -165,7 +165,8 @@ test("wording that sets only an upper limit on experience takes freshers; a limi
   assert.deepEqual(shown("Maximum 2 years experience."), ["verified", "0-2"]);
   // Not an experience limit, a wider limit, or a second clause asking for more.
   assert.equal(job("Probation of up to 1 year. SQL and Excel.").reason, "Explicit zero-experience or fresher eligibility was not found.");
-  assert.match(job("Up to 3 years of experience.").reason, /mixed range need review/);
+  assert.deepEqual(shown("Up to 3 years of experience."), ["verified", "0-3"]);
+  assert.match(job("Up to 4 years of experience.").reason, /mixed range need review/);
   assert.match(job("Less than 2 years of experience, or 5+ years of experience in consulting.").reason, /mixed range need review/);
   assert.match(job("Minimum 1 year and up to 2 years of experience.").reason, /mixed range need review/);
 });

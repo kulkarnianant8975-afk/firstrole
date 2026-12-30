@@ -20,7 +20,7 @@ posts does not scale: in one month 2,838 paid searches led to one live job.
 | Part | What it does | Where |
 |---|---|---|
 | Company list | Every employer 1St-Role knows, with its careers address and when to read it next | `companies` table |
-| Hiring-system readers | Read a company's whole vacancy list as data, with no browser and no AI | `server/hiring-systems.mjs` (Keka), `server/providers.mjs` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) |
+| Hiring-system readers | Read a company's whole vacancy list as data, with no browser and no AI | `server/hiring-systems.mjs` (Keka), `server/oracle-hcm.mjs` (Oracle Recruiting Cloud: EXL, eClerx), `server/providers.mjs` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters) |
 | Page reader | Reads ordinary careers pages; uses the AI reader, within its daily limit, when a page has no structured data. A Zoho Recruit list gives titles but no descriptions, so each vacancy in our tracks is read on its own page (`/jobs/Careers/<id>/<title>`), once | `server/company-finder.mjs` |
 | Rules | The fixed rules every job must pass; nothing overrides them | `server/policy.mjs` (`assess`) |
 | Research agent | Claude, four runs a day: confirms newly found companies, judges held jobs, works entry-level LinkedIn leads, finds new companies | `agent/`, `server/agent-tools.mjs` |
@@ -120,14 +120,17 @@ in `src/student/shared.js`.
   then on its jobs publish by themselves. The daily email counts the companies
   waiting and warns when one has waited more than 36 hours.
 - **The hiring system's own fields decide first.** An experience field of
-  `1-3 Years` rejects; `0-3 Years` is held; `0-1` and `0-2` pass; a posting day
+  `1-3 Years` rejects; `0-4 Years` is held; `0-1`, `0-2` and `0-3` pass (the
+  owner widened the limit from 0-2 to 0-3 on 30 Dec 2026, for every track); a posting day
   more than 30 days ago is held.
 - **An upper limit with no lower one takes freshers.** "Up to 2 years of
   experience", "less than 1 year of relevant experience" and "fresh graduates ...
-  are encouraged to apply" count like 0-2 or 0-1 years. The word experience must
+  are encouraged to apply" count like 0-2 or 0-1 years; "up to 3 years of experience" counts like 0-3. The word experience must
   follow the limit ("probation of up to 1 year" is not one), and a second clause
   asking for more still holds the job.
-- **Thirty days, always.** A job with no posting date is shown for 30 days from
+- **Thirty days, always.** A vacancy a hiring system dates (Keka, Oracle,
+  Greenhouse, Lever, SmartRecruiters) is taken while the employer's posting day
+  is inside the 30 days. A job with no posting date is shown for 30 days from
   the day it was first found. That day survives every re-read (`carryOver`). A
   page that gives the age only in words ("Posted 1mo ago") is read as a date
   (`relativePosted`; a month counts as more than 30 days), and such a job also
@@ -135,6 +138,10 @@ in `src/student/shared.js`.
   "2 days ago".
 - **One entry per job.** The same vacancy reached by two addresses is shown once.
 - **Closed means gone.** A vacancy taken off a Keka list leaves in the next read.
+- **Full-time must be said, or judged.** A job that passes everything except that
+  its page never says full-time is kept and put to the research agent (or staff),
+  who reads it and confirms a regular full-time job. Oracle careers sites rarely
+  say full-time, so their jobs take this step.
 
 ## What keeps the engine running
 
@@ -164,6 +171,21 @@ in `src/student/shared.js`.
 | `FIRSTROLE_COMPANY_SEARCHES_PER_DAY` | 40 | Paid searches for new companies |
 | `FIRSTROLE_RESEARCH_SEARCHES_PER_DAY` | 30 | Paid searches for single leads |
 | `FIRSTROLE_DISCOVERY_SEARCHES_PER_DAY` | 20 | Paid searches for job posts |
+
+## Oracle Recruiting Cloud (`server/oracle-hcm.mjs`)
+
+Large employers (EXL, eClerx) run their careers site on Oracle. The page itself
+is filled in by JavaScript from a public list, so the list is read directly: one
+request per 100 vacancies, newest first, back 30 days. Vacancies in India whose
+title could be in our tracks are opened one by one (40 per run; a long list is
+finished over the next hours). EXL fills in an "Experience (In Years)" field
+(`0-3`, `3-6`, ...), which decides before any text does. A vacancy opened and
+found to be outside our tracks or turned down is not opened again for a week.
+A company is read this way when its own careers page links to its Oracle site,
+or when its careers address is the Oracle site.
+
+Hiring systems checked on 30 Dec 2026 and left alone: Workday answers this bot
+with HTTP 429 and Darwinbox sits behind a bot check, so neither is read.
 
 ## Adding another hiring system
 

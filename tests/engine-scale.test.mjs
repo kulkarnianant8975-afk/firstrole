@@ -50,7 +50,7 @@ test("a company on Keka is read as data: fresher jobs publish in the same run, a
     raw(1),
     raw(2, { title: "Java Developer - Platform", experience: "3-5 Years" }),
     raw(3, { title: "Software Tester", description: "<div>Manual testing of web apps, test cases and Jira.</div>", experience: "Fresher", publishedOn: daysAgo(70) }),
-    raw(4, { title: "Python Developer", description: "<div>Python, Django and SQL.</div>", experience: "0-3 Years" }),
+    raw(4, { title: "Python Developer", description: "<div>Python, Django and SQL.</div>", experience: "0-4 Years" }),
     raw(5, { title: "Trainee Software Engineer", description: "<div>Learn Java and SQL with the team.</div>", experience: "" }),
   ];
   const requests = [];
@@ -68,7 +68,7 @@ test("a company on Keka is read as data: fresher jobs publish in the same run, a
   assert.equal(requests.filter((url) => !url.endsWith("/robots.txt")).length, 3);
   const stored = jobs(d);
   // Stored: the job that is shown, and the one a person could settle. The senior
-  // role, the 0–3 years role and the one posted 70 days ago are only noted for staff.
+  // role, the 0–4 years role and the one posted 70 days ago are only noted for staff.
   assert.deepEqual(stored.map((job) => [job.title, job.status]), [["Java Developer", "verified"], ["Trainee Software Engineer", "review"]]);
   const live = stored[0];
   assert.equal(visible(live), true);
@@ -211,7 +211,10 @@ test("the experience field of a hiring system is read as years, and decides befo
     title: "Java Developer", track: "Java Developer", description, experienceRange: range, experienceRequirements: "as listed" });
   assert.equal(assess(job({ min: 0, max: 1 })).eligibleForApproval, true);
   assert.deepEqual([assess(job({ min: 0, max: 2 })).eligibleForApproval, assess(job({ min: 0, max: 2 })).experienceBand], [true, "0-2"]);
-  assert.match(assess(job({ min: 0, max: 3 })).reason, /wider than 0–2 years/);
+  // 0–3 years passes too, marked (owner's decision, 30 Dec 2026); 0–4 and open-ended ranges are held.
+  assert.deepEqual([assess(job({ min: 0, max: 3 })).eligibleForApproval, assess(job({ min: 0, max: 3 })).experienceBand], [true, "0-3"]);
+  assert.match(assess(job({ min: 0, max: 4 })).reason, /0–4 years; ranges wider than 0–3 years are held/);
+  assert.match(assess(job({ min: 0, max: null })).reason, /wider than 0–3 years/);
   assert.match(assess(job({ min: 0.5, max: 1 })).reason, /at least 6 months/);
   assert.deepEqual([assess(job({ min: 2, max: 4 })).status, assess(job({ min: 2, max: 4 })).reason],
     ["rejected", "The employer asks for at least 2 years of experience."]);
@@ -324,7 +327,9 @@ test("months of training are not work experience; months of work still are", () 
   assert.equal(experienceConflict("Freshers with at least 6 months of relevant Software Testing training are eligible. Who can apply? Freshers who have completed at least 6 months of Software Testing training."), null);
   // "Up to 1 year" is 0–1 years.
   assert.equal(experienceConflict("Experience: 0–1 Year (Freshers Welcome). Freshers and candidates with up to 1 year of experience can apply."), null);
-  assert.match(experienceConflict("Candidates with up to 3 years of experience can apply."), /need review/);
+  // "Up to 3 years" is 0–3 years; a wider limit is not taken.
+  assert.equal(experienceConflict("Candidates with up to 3 years of experience can apply."), null);
+  assert.match(experienceConflict("Candidates with up to 4 years of experience can apply."), /need review/);
   assert.match(experienceConflict("At least 6 months of experience in testing and training of new joiners."), /need review/);
   assert.match(experienceConflict("Experience: at least 6 months of work experience in software testing."), /need review/);
   assert.match(experienceConflict("Minimum 6 months experience in manual testing is required."), /need review/);

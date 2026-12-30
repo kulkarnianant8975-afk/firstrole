@@ -61,7 +61,7 @@ test("each Keka vacancy is judged by the fixed rules; one that passes is read a 
   resetSystems();
   const list = [
     raw(1),
-    raw(2, { title: "Python Developer", description: "<div>Python, Django and SQL.</div>", experience: "0-3 Years" }),
+    raw(2, { title: "Python Developer", description: "<div>Python, Django and SQL.</div>", experience: "0-4 Years" }),
     raw(3, { title: "Java Developer - Backend", experience: "3 - 6 Years" }),
     raw(4, { title: "Software Tester", description: "<div>Manual testing of web apps, test cases, Jira.</div>", experience: "Fresher", publishedOn: daysAgo(75) }),
     raw(5, { title: "React Developer", description: "<div>React and JavaScript.</div>", experience: "0-2 Years", jobType: 1 }),
@@ -79,7 +79,7 @@ test("each Keka vacancy is judged by the fixed rules; one that passes is read a 
   assert.equal(by[1].independentCheck, true);
   assert.equal(by[1].eligibleForApproval, true);
   assert.match(by[1].quote, /0-01 Years/);
-  assert.match(by[2].reason, /0–3 years; ranges wider than 0–2 years are held/);
+  assert.match(by[2].reason, /0–4 years; ranges wider than 0–3 years are held/);
   assert.deepEqual([by[3].status, by[3].reason], ["rejected", "The employer asks for at least 3 years of experience."]);
   assert.match(by[4].reason, /more than 30 days ago/);
   assert.equal(by[5].status, "rejected");

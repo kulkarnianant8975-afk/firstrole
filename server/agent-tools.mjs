@@ -15,6 +15,7 @@ import { addCompany, absorbLeads, markAgentRead, jobSiteSigns, companyOfPage, em
 import { dropBoardJobs } from "./job-quality.mjs";
 import { tenantOf } from "./hiring-systems.mjs";
 import { inspectATSRequisition } from "./providers.mjs";
+import { oracleJobPage } from "./oracle-hcm.mjs";
 
 export const AGENT = "claude-agent";
 const DAY = 24 * 60 * 60 * 1000;
@@ -83,7 +84,7 @@ export function agentLeads(rows, env, now = Date.now()) {
     .map(({ job, track }) => ({ job, track, fresher: fresherTitle.test(job.title || ""), big: massRecruiter.test(job.company || ""),
       priority: PRIORITY_TRACKS.includes(track) }))
     // In the priority tracks (Data Science, Data Analyst) an ordinary title at a
-    // smaller company is worth a look too: "Data Analyst" often takes 0–2 years
+    // smaller company is worth a look too: "Data Analyst" often takes 0–2 or 0–3 years
     // without saying so in the title. These leads are few, and they come first.
     .filter(({ job, fresher, big, priority }) => fresher || (!big && (priority || entryTitle.test(job.title || ""))))
     .sort((a, b) => (b.priority - a.priority) || (b.fresher - a.fresher) || (a.big - b.big) || (b.job.checkedAt - a.job.checkedAt));
@@ -115,7 +116,7 @@ export async function getBrief(db, env, now = Date.now()) {
   const reasons = {};
   for (const job of held) reasons[job.reason] = (reasons[job.reason] || 0) + 1;
   return {
-    goal: "Find full-time IT jobs in India that freshers (0 years, or 0–1 years) can apply for, posted in the last few days, on the employer's own website or its own hiring system. Submit each with submit_job.",
+    goal: "Find full-time IT jobs in India that freshers can apply for (0 years, or a range of 0–1, 0–2 or 0–3 years), posted in the last few days, on the employer's own website or its own hiring system. Submit each with submit_job.",
     tracks: TRACKS,
     // The owner's main priority. Their leads and companies are listed first in
     // every list below: work them first, and search for them most.
@@ -123,7 +124,7 @@ export async function getBrief(db, env, now = Date.now()) {
     rules: [
       `${PRIORITY_TRACKS.join(" and ")} come first: fresher jobs in these two tracks are 1St-Role's main priority.`,
       "The job page must be on the company's own website or its hiring system (Greenhouse, Lever, Zoho Recruit, Keka, Darwinbox, Workday and the like). Never LinkedIn, Naukri, Indeed, Internshala or other job sites, blogs or 'job alert' sites.",
-      "The page must say freshers can apply, or 0 years / 0–1 years / 0–2 years (0–2 year jobs are shown marked '0–2 yrs'). '0–3 years', '1+ years' and similar are held.",
+      "The page must say freshers can apply, or 0 years / 0–1 years / 0–2 years / 0–3 years (0–2 and 0–3 year jobs are shown marked with their range). '0–4 years', '1+ years', '1–3 years' and similar are held.",
       `The employer must have posted it within ${MAX_POSTED_DAYS} days. Prefer jobs from the last 7 days; give the posted date shown on the page.`,
       "Full-time, in India (or remote from India). Not an internship, apprenticeship, contract, freelance or part-time role.",
       "No fee, deposit, training charge, bond or keeping original certificates.",
@@ -179,7 +180,7 @@ export async function submitJob(db, env, input, now = Date.now()) {
         (added ? "The company is now on the watched list." : "The company is already watched.") + " Do not submit Keka pages; move on." };
   }
   if (excerpt.length < MIN_EXCERPT) fail(`description_excerpt must be at least ${MIN_EXCERPT} characters copied from the page.`);
-  if (!quote) fail("experience_quote is required: the exact sentence that says freshers, 0–1 years or 0–2 years can apply.");
+  if (!quote) fail("experience_quote is required: the exact sentence that says freshers, 0–1, 0–2 or 0–3 years can apply.");
   if (postedDate && !/^\d{4}-\d{2}-\d{2}$/.test(postedDate)) fail("posted_date must be YYYY-MM-DD.");
   // Only a submission 1St-Role stored blocks a repeat: a refused one can be corrected and sent again.
   const stored = await db.prepare("SELECT status,payload FROM jobs WHERE id=?").bind(await digest(url)).first();
@@ -272,7 +273,7 @@ export async function confirmEmployerSite(db, env, input, now = Date.now()) {
   const jobs = [];
   for (const row of rows) {
     const { employerUnconfirmed, ...old } = decode(row);
-    const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters"].includes(old.provider) && old.board && old.requisitionId;
+    const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters", "oracle"].includes(old.provider) && old.board && old.requisitionId;
     let job;
     try {
       job = onBoard ? await inspectATSRequisition(old.provider, old.board, old.requisitionId, old.company, old.careerUrl)
@@ -304,7 +305,8 @@ export async function readPage(db, env, input, now = Date.now()) {
   if (!ticket.ok) fail("Today's page-reading limit is used up.");
   let page;
   try {
-    page = await readPublicPage(url, env);
+    // A vacancy on an Oracle careers site is drawn by JavaScript: its text comes from the site's own list.
+    page = (await oracleJobPage(url, env)) || (await readPublicPage(url, env));
   } catch (error) {
     if (error instanceof BlockedError) {
       const marked = await markAgentRead(db, [url], now, { blocked: true });
@@ -380,7 +382,7 @@ export async function confirmFullTime(db, env, input, now = Date.now()) {
   if (!row) fail("No job with that job_id.");
   const old = decode(row);
   // A job on the employer's own page, or on its board at a hiring system (Lever, Greenhouse...).
-  const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters"].includes(old.provider) && old.board && old.requisitionId;
+  const onBoard = ["greenhouse", "lever", "workable", "ashby", "smartrecruiters", "oracle"].includes(old.provider) && old.board && old.requisitionId;
   if (old.provider !== "official-page" && !onBoard) fail("Only jobs read from a company's own page or its hiring-system board can be confirmed here.");
   if (!heldOnlyForFullTime(old, now)) fail("This job is not held only because its page does not say full-time.");
   let job;

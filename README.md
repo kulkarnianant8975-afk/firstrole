@@ -216,7 +216,7 @@ bucket.
 4. Confirm staff review and request publication. The source is fetched again. Changed or ambiguous evidence stays in review; approving never overrides the strict rules.
 5. Only active, explicitly fresher, full-time roles eligible in India can appear in the live feed. Evidence older than 24 hours is suppressed server-side. Recheck to republish.
 
-Mixed ranges such as 0–1 and 0–2 years, positive experience requirements, unclear geography, unknown full-time status, senior titles and internships do not publish. Regex checks are conservative safeguards and are not a substitute for the required human review. A vacancy can close after verification.
+Ranges wider than 0–3 years, positive experience requirements, unclear geography, unknown full-time status, senior titles and internships do not publish. Regex checks are conservative safeguards and are not a substitute for the required human review. A vacancy can close after verification.
 
 ## Happenstance
 

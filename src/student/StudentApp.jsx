@@ -224,10 +224,10 @@ function JobsPage({ live, prefs, stageOf, open, save, goProfile }) {
           )}
           {shown.some(wider) && (
             <section className="sa-wider" aria-labelledby="wider-title">
-              <h2 id="wider-title">Also open to freshers · 0–2 years</h2>
-              <p>These employers ask for 0–2 years of experience, so freshers can apply. Read the requirements before applying.</p>
+              <h2 id="wider-title">Also open to freshers · 0–2 and 0–3 years</h2>
+              <p>These employers ask for 0–2 or 0–3 years of experience, so freshers can apply. Each job shows its range. Read the requirements before applying.</p>
               <div className="sa-grid">
-                {shown.filter(wider).map((job, i) => (
+                {[...shown.filter((job) => job.experienceBand === "0-2"), ...shown.filter((job) => job.experienceBand === "0-3")].map((job, i) => (
                   <div key={job.id} className="sa-rise" style={{ "--i": Math.min(i, 8) }}>
                     <JobCard job={job} stage={stageOf[job.id]} match={skillMatch(job, prefs)} onOpen={() => open(job)} onSave={() => save(job)} />
                   </div>

@@ -33,7 +33,7 @@ for (const [name, change] of Object.entries({
   );
 for (const text of [
   "0–4 years of experience",
-  "0-3 yrs experience",
+  "0-5 yrs experience",
   "0–12 months of experience",
   "Minimum 2 years of experience",
   "one year of professional experience",
@@ -199,7 +199,7 @@ for (const lead of [
 for (const title of ["How to Become a Data Analyst in India in 2027 ?", "Data Analyst Salary in India: Fresher Offers by Role",
   "60+ Remote Data Analyst Jobs for Freshers in India (Nov 2026)", "Data Analyst Resume for Freshers: Format, Sample and Tips",
   "Data Science Training for Freshers in Bangalore", "Top Data Analytics Companies in India Hiring Freshers (2026 Guide)",
-  "Data Analyst - Hyderabad - Sphinxhire Ai - 0 to 3 years of experience", "Java Developer 2-4 yrs"])
+  "Data Analyst - Hyderabad - Sphinxhire Ai - 0 to 4 years of experience", "Java Developer 2-4 yrs"])
   test("article or experienced title is not a lead: " + title, () =>
     assert.notEqual(leadExclusion({ title, location: "" }), null));
 for (const title of ["Data Analyst - Fresher", "Custom Software Engineer", "Java Developer (0-1 years)", "Python Developer 2026 batch"])
@@ -417,7 +417,23 @@ test("a 0–2 years job is shown, marked 0–2; a 0–1 years job is not marked"
   assert.equal(assess(good(), now).experienceBand, null);
   // A 0–2 range next to a real experience demand is still held.
   assert.notEqual(assess({ ...job, description: job.description + " Minimum 2 years of experience in Java." }, now).status, "verified");
-  // "0 to 2 years" in an alert title no longer keeps the lead out; "0 to 3 years" does.
+  // "0 to 2 years" and "0 to 3 years" in an alert title do not keep the lead out; "0 to 4 years" and "1-3 years" do.
   assert.equal(leadExclusionFn({ title: "Data Analyst - 0 to 2 years of experience" }), null);
-  assert.ok(leadExclusionFn({ title: "Data Analyst - 0 to 3 years of experience" }));
+  assert.equal(leadExclusionFn({ title: "Data Analyst - 0 to 3 years of experience" }), null);
+  assert.ok(leadExclusionFn({ title: "Data Analyst - 0 to 4 years of experience" }));
+  assert.ok(leadExclusionFn({ title: "Data Analyst (1-3 years)" }));
+});
+
+test("a 0–3 years job is shown, marked 0–3; wider ranges and a second demand are still held", () => {
+  const job = { ...good(), description: "Full-time Data Analyst in Gurugram. Experience: 0-3 years. SQL, Excel and Power BI." };
+  const result = assess(job, now);
+  assert.equal(result.status, "verified");
+  assert.equal(result.experienceBand, "0-3");
+  assert.match(result.quote, /0-3 years/);
+  // The widest range the text gives is the one shown.
+  assert.equal(assess({ ...job, description: job.description + " Our graduate programme takes 0-2 years to complete." }, now).experienceBand, "0-3");
+  assert.equal(assess({ ...job, description: "Full-time Data Analyst in Pune. Up to 3 years of experience in SQL and Excel. Freshers can apply." }, now).experienceBand, "0-3");
+  for (const text of ["Experience: 0-4 years.", "Experience: 0-5 years.", "Experience: 1-3 years.", "Experience: 0-3 years. Minimum 2 years of experience in SQL.",
+    "Experience: 0-3 years. Freshers need not apply."])
+    assert.notEqual(assess({ ...job, description: "Full-time Data Analyst in Gurugram. " + text + " SQL and Excel." }, now).status, "verified", text);
 });

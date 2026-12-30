@@ -38,7 +38,7 @@ const tools = [
         title: str("The job title as written on the page."),
         location: str("City and state in India, or 'Remote – India', as on the page."),
         description_excerpt: str("At least 150 characters copied word for word from the job description: one continuous passage."),
-        experience_quote: str("The exact sentence on the page that says freshers, 0–1 years or 0–2 years can apply."),
+        experience_quote: str("The exact sentence on the page that says freshers, 0–1, 0–2 or 0–3 years can apply."),
         posted_date: str("YYYY-MM-DD, only if the page shows the date it was posted."),
         employment_type: str("As written on the page, e.g. 'Full-time' or 'Permanent'."),
         full_time_reason: str("Only when the page never says full-time: what on the page shows it is a regular full-time job."),
